@@ -1,8 +1,8 @@
 // The menu's glyphs: the project's font set (build/fonts, installed as fonts/ beside the executable) rasterised with
 // stb_truetype into one coverage atlas, on demand, at the size each text is drawn in window pixels. A code point is
-// looked for in the standard font (Latin, Greek, Cyrillic, Japanese) and then in the CJK fonts, in the order the
-// menu's language prefers; bold weights are the regular outlines made thicker. The button icons come from
-// buttons.ttf, in the glyph set of a controller family. Used from one thread at a time.
+// looked for in the asked font first (UiFont: the menu's own faces hold Latin letters), then in the standard font
+// (Latin, Greek, Cyrillic, Japanese) and the CJK fonts, in the order the menu's language prefers; the menu's bold is a
+// face of its own, the other fonts' the regular outlines made thicker. The button icons come from buttons.ttf, in the glyph set of a controller family. Used from one thread at a time.
 // doc: docs/dev/reference/ui.md#text
 #pragma once
 #include <stddef.h>
@@ -11,11 +11,16 @@
 #include "backend/gfx_overlay.h"
 
 typedef enum {
-    UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_TC, UI_FACE_KO, UI_FACE_BUTTONS, UI_FACES
+    UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_TC, UI_FACE_KO, UI_FACE_BUTTONS,
+    UI_FACE_MENU, UI_FACE_MENU_BOLD, UI_FACE_DISPLAY, UI_FACES
 } UiFace;
 
-// Font weights: the regular outline, then thicker ones standing in for the semi-bold, bold and extra-bold the mock
-// uses (the set has the regular weight only).
+// What a text is set in: the set's standard font (the performance monitor), the menu's own (Atkinson Hyperlegible
+// Next; the standard one in Russian, which it cannot write: one word never mixes two fonts), or the face of the
+// program's name in the banner. doc: docs/dev/reference/fonts.md#the-menus-faces
+typedef enum { UI_FONT_STANDARD, UI_FONT_MENU, UI_FONT_DISPLAY } UiFont;
+
+// Font weights: the regular outline, then the menu's bold face, or thicker outlines of a font with one weight only.
 typedef enum { UI_REGULAR, UI_SEMIBOLD, UI_BOLD, UI_EXTRABOLD } UiWeight;
 
 typedef struct {
@@ -35,15 +40,15 @@ int ui_fonts_ready(void);
 // (ui_strings_face: UI_FACE_SC, UI_FACE_TC or UI_FACE_KO; UI_FACE_STANDARD, with its Japanese, for the others). The
 // other text fonts follow in a fixed order. Below U+2E80 the standard font is first except for the localized ellipsis.
 void ui_fonts_prefer(UiFace face);
-// The text font that draws cp in the order ui_fonts_prefer set (a UiFace), or -1 when none has it (the self-tests).
-int ui_font_face_of(uint32_t cp);
-// The glyph of code point cp at `px` pixels (the em) and weight; NULL when no font of the set has it.
-const UiGlyph *ui_glyph(uint32_t cp, float px, UiWeight weight);
+// The face that draws cp of a regular text in `font` (a UiFace), or -1 when none has it (the self-tests).
+int ui_font_face_of(UiFont font, uint32_t cp);
+// The glyph of code point cp of a text in `font` at `px` pixels (the em) and weight; NULL when no font has it.
+const UiGlyph *ui_glyph(UiFont font, uint32_t cp, float px, UiWeight weight);
 // The kerning between two glyphs of one font, pixels (0 across fonts).
 float ui_kern(const UiGlyph *a, const UiGlyph *b, float px);
-// The standard font's ascent and descent (positive, pixels) at `px`.
-float ui_font_ascent(float px);
-float ui_font_descent(float px);
+// The font's ascent and descent (positive, pixels) at `px`.
+float ui_font_ascent(UiFont font, float px);
+float ui_font_descent(UiFont font, float px);
 // A button icon: code point cp of the console's font extension (0xE0E0 A ...) in the glyph set of `family`
 // ("nintendo", "xbox", ..., pl_buttons_family_of's names) and layout (position 0: by label, 1: by position); a key cap
 // of the keyboard family when key_name is set (pad_map.c's key names: "ENTER", "ESCAPE", "F1", ...). NULL when the

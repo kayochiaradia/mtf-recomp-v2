@@ -8,6 +8,7 @@
 #include "base/cfg.h"
 #include "base/log.h"
 #include "base/result.h"
+#include "applet_controller.h"
 #include "dispatch.h"
 #include "fs/fs_results.h"
 #include "fs/romfs.h"
@@ -101,6 +102,12 @@ static void fsp_get_global_access_log_mode(IpcObject *self, const IpcRequest *rq
     IPC_OUT(rs, mode);
 }
 
+// doc: docs/dev/reference/saves.md#a-save-that-cannot-be-written
+static void tell_unwritten(const char *dir) {
+    if (!applet_show_notice("ui.save.unwritten.title", "ui.save.unwritten.body", dir))
+        rt_log("save: no screen to tell the player on");
+}
+
 // 51 OpenSaveDataFileSystem(u8 SaveDataSpaceId, SaveDataAttribute) -> IFileSystem. The attribute (0x40 bytes):
 // u64 program id (0: the caller's), UserId (16 bytes), u64 system save id, u8 type, u8 rank, u16 index.
 // An application's account save exists from its first launch with that user (the system creates it as the title's
@@ -133,6 +140,7 @@ static void fsp_open_save_data_file_system(IpcObject *self, const IpcRequest *rq
     snprintf(dir, sizeof dir, "%s/%016llX/account-%s", cfg_str("save-dir"), (unsigned long long)own, uid);
     SaveFs *s;
     kern_core_leave();
+    save_watch_failure(tell_unwritten);
     rs->result = save_open(dir, &s);
     if (!rs->result && *cfg_str("save-backup-dir")) {
         char keep[1200];

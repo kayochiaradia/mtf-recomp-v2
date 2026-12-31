@@ -5,8 +5,8 @@
 
 #include "loader/override.h"
 
-extern const OvrEntry ov_nv_entries[], ov_vi_entries[], ov_font_entries[];
-extern const int ov_nv_count, ov_vi_count, ov_font_count;
+extern const OvrEntry ov_nv_entries[], ov_vi_entries[], ov_font_entries[], ov_streamplay_entries[];
+extern const int ov_nv_count, ov_vi_count, ov_font_count, ov_streamplay_count;
 
 // Adds every table here to the registry (before the boot).
 void sdk_overrides_register(void);

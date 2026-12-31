@@ -138,9 +138,28 @@ const GpFamily *pad_map_family_of(const GpDesc *d) {
     }
     return &FAMILIES[NFAMILIES - 1];
 }
-unsigned pad_map_hd_engine(const GpDesc *d) { return d->stand_in ? 0 : pad_map_family_of(d)->hd_rumble; }
+
+// The controllers of a row the bridge takes, by id, as its rh_attach tests them (RenHDrum 0.9.1): SDL also types other
+// makers' pads as Switch Pro or PS5. An Xbox pad is taken by its type alone.
+static const struct { unsigned family; uint16_t vendor, product; } HD_IDS[] = {
+    {HD_SWITCH, 0x057e, 0x2009}, {HD_SWITCH, 0x057e, 0x2069},
+    {HD_DUALSENSE, 0x054c, 0x0ce6}, {HD_DUALSENSE, 0x054c, 0x0df2},
+};
+unsigned pad_map_hd_engine(const GpDesc *d) {
+    unsigned family = d->stand_in ? 0 : pad_map_family_of(d)->hd_rumble;
+    if (!(family & (HD_SWITCH | HD_DUALSENSE))) return family;
+    for (size_t i = 0; i < sizeof HD_IDS / sizeof *HD_IDS; i++)
+        if (HD_IDS[i].family == family && HD_IDS[i].vendor == d->vendor && HD_IDS[i].product == d->product)
+            return family;
+    return 0;
+}
 
 int pad_map_families(void) { return NFAMILIES; }
+unsigned pad_map_hd_families(void) {
+    unsigned all = 0;
+    for (int i = 0; i < NFAMILIES; i++) all |= FAMILIES[i].hd_rumble;
+    return all;
+}
 const GpFamily *pad_map_family_at(int i) { return i >= 0 && i < NFAMILIES ? &FAMILIES[i] : NULL; }
 
 // By position: the button where the Switch's is. HOME (GUIDE), Capture (MISC1) and the touchpad's click belong to the

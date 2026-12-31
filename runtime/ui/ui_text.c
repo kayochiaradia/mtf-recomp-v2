@@ -41,8 +41,8 @@ uint32_t ui_upper(uint32_t c) {
 }
 
 static const UiGlyph *glyph_of(uint32_t cp, float px, const UiStyle *st) {
-    const UiGlyph *g = ui_glyph(st->upper ? ui_upper(cp) : cp, px, st->weight);
-    return g ? g : ui_glyph('?', px, st->weight);
+    const UiGlyph *g = ui_glyph(st->font, st->upper ? ui_upper(cp) : cp, px, st->weight);
+    return g ? g : ui_glyph(st->font, '?', px, st->weight);
 }
 
 // The advance of the text in pixels, drawing it at (x, y) pixels when l draws (NULL: measure only).
@@ -80,21 +80,43 @@ void ui_text_record(UiTextSeen *out, int cap, int *n) {
     if (n) *n = 0;
 }
 
-static void seen(const UiList *l, float x0, float x1, const char *s) {
+static void seen(const UiList *l, float x0, float x1, const char *s, int cut) {
     if (!g_seen || *g_seen_n >= g_seen_cap) return;
     UiTextSeen *r = &g_seen[(*g_seen_n)++];
-    *r = (UiTextSeen){x0, x1, l->clip[0], l->clip[2], {0}};
+    *r = (UiTextSeen){x0, x1, l->clip[0], l->clip[2], cut, {0}};
     snprintf(r->text, sizeof r->text, "%s", s);
 }
 
 float ui_text(UiList *l, float x, float y, const char *s, const UiStyle *st) {
     float px = ui_to_px_x(l, x), w = run(l, l, px, ui_to_px_y(l, y), s, strlen(s), st);
-    if (g_seen && *s) seen(l, px, px + w - st->tracking * l->scale, s);   // the last letter's spacing is not drawn
+    if (g_seen && *s) seen(l, px, px + w - st->tracking * l->scale, s, 0);   // the last letter's spacing is not drawn
     return w / l->scale;
 }
 
+float ui_text_fit(UiList *l, float x, float y, float width, const char *s, const UiStyle *st, UiAlign align) {
+    float limit = width * l->scale, w = run(NULL, l, 0, 0, s, strlen(s), st), px = ui_to_px_x(l, x);
+    if (w - st->tracking * l->scale <= limit + 0.5f) {
+        if (align != UI_LEFT) x += (width - w / l->scale) * (align == UI_CENTRE ? 0.5f : 1.0f);
+        return ui_text(l, x, y, s, st);
+    }
+    static const char DOTS[] = "\xe2\x80\xa6";
+    float dots = run(NULL, l, 0, 0, DOTS, 3, st), used = 0;
+    size_t n = 0;
+    for (const char *p = s; ui_utf8_next(&p);) {
+        float to = run(NULL, l, 0, 0, s, (size_t)(p - s), st);
+        if (to + dots > limit) break;
+        n = (size_t)(p - s), used = to;
+    }
+    while (n && s[n - 1] == ' ') n--, used = run(NULL, l, 0, 0, s, n, st);
+    float py = ui_to_px_y(l, y);
+    run(l, l, px, py, s, n, st);
+    run(l, l, px + used, py, DOTS, 3, st);
+    if (g_seen) seen(l, px, px + used + dots, s, 1);
+    return (used + dots) / l->scale;
+}
+
 float ui_baseline_centred(float cy, const UiStyle *st) {
-    return cy + (ui_font_ascent(st->size) - ui_font_descent(st->size)) * 0.5f;
+    return cy + (ui_font_ascent(st->font, st->size) - ui_font_descent(st->font, st->size)) * 0.5f;
 }
 
 // ---- where a line may break: a subset of Unicode's line breaking (UAX #14) and of Japanese kinsoku shori (JIS X
@@ -150,6 +172,17 @@ static size_t piece(const char *s) {
     return (size_t)(p - s);
 }
 
+// A folder's path wider than a whole line: the bytes up to its last slash that fits, 0 when it has none.
+static size_t path_part(const UiList *l, const char *s, size_t n, float limit, const UiStyle *st) {
+    size_t fits = 0;
+    for (size_t i = 1; i < n; i++) {
+        if (s[i - 1] != '/' && s[i - 1] != '\\') continue;
+        if (run(NULL, l, 0, 0, s, i, st) > limit) break;
+        fits = i;
+    }
+    return fits;
+}
+
 // The end of the line that starts at s within `limit` pixels (its trailing spaces left out: *len) and where the next
 // line starts.
 static const char *line_end(const UiList *l, const char *s, float limit, const UiStyle *st, size_t *len) {
@@ -161,6 +194,11 @@ static const char *line_end(const UiList *l, const char *s, float limit, const U
         while (visible && s[visible - 1] == ' ') visible--;
         float need = run(NULL, l, 0, 0, s, visible, st), whole = run(NULL, l, 0, 0, s, n, st);
         if (used > 0 && used + need > limit) break;
+        size_t part = need > limit ? path_part(l, s, visible, limit, st) : 0;
+        if (part) {
+            s += part;
+            break;
+        }
         used += whole, s += n;
     }
     if (s == start && *s != '\n') s += piece(s);   // a piece wider than the line: on a line of its own
@@ -203,7 +241,7 @@ float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, in
         float x0 = roundf(ui_to_px_x(l, cx) - g->aw * 0.5f), y0 = roundf(ui_to_px_y(l, cy) - g->ah * 0.5f);
         ui_quad_px(l, x0, y0, x0 + g->aw, y0 + g->ah, (float)g->ax / UI_ATLAS, (float)g->ay / UI_ATLAS,
                    (float)(g->ax + g->aw) / UI_ATLAS, (float)(g->ay + g->ah) / UI_ATLAS, rgba, OV_TEX_ATLAS);
-        if (g_seen) seen(l, x0, x0 + g->aw, key ? key : "(icon)");
+        if (g_seen) seen(l, x0, x0 + g->aw, key ? key : "(icon)", 0);
     }
     return g->advance / l->scale;
 }

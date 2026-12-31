@@ -83,11 +83,13 @@ typedef struct {
     uint32_t colors[4];       // what the console reports for it (pad.h PadDevice.colors)
 } GpFamily;
 const GpFamily *pad_map_family_of(const GpDesc *d);
-// RenHDrum's family bit for this gamepad: its row's hd_rumble, but 0 for a stand-in, which RenHDrum must never take
+// RenHDrum's family bit for this gamepad: its row's hd_rumble, but 0 for another maker's pad of the same type, whose id
+// the bridge does not take, and for a stand-in, which RenHDrum must never take
 // (the real controller behind it would vibrate twice, or not at all: RenHDrum 0.7.2's checklist, item 7, and lesson 4
 // of recomp-games.md section 11; input.md#hd-rumble).
 unsigned pad_map_hd_engine(const GpDesc *d);
 int pad_map_families(void);
+unsigned pad_map_hd_families(void);   // every family this host gives RenHDrum: the rows' hd_rumble together
 const GpFamily *pad_map_family_at(int i);
 
 typedef enum { GP_FACE_POSITION, GP_FACE_LABEL } GpFace;

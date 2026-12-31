@@ -52,7 +52,7 @@ static struct {
     UiPad pads[UI_PADS];
     uint8_t combo[UI_PADS];      // Plus and Minus were both held at the slot's last sample
     uint32_t guard;              // under pads_lock: slots held after the menu closed, until released
-    int zoom_pct;                // atomic: the menu size (menu-size: 85, 100, 125)
+    int zoom;                 // atomic: the menu size, thousandths (ui.md#the-frame)
     PlatThread *thread;
     UiStart start;
     UiMenu menu;
@@ -69,7 +69,7 @@ static struct {
     int perf_ready, perf_last, shown;   // its model's buffers; the mode last drawn; a list is shown now
     uint64_t perf_next, perf_since, perf_logged;
     uint64_t perf_shows, perf_shown_ns, perf_lists, perf_lines, perf_busy_ns, perf_waits, perf_waits_hidden;
-} g = {.lock = PLAT_MUTEX_INIT, .pads_lock = PLAT_MUTEX_INIT, .zoom_pct = 100};
+} g = {.lock = PLAT_MUTEX_INIT, .pads_lock = PLAT_MUTEX_INIT, .zoom = 1000};
 
 int ui_is_open(void) { return __atomic_load_n(&g.open, __ATOMIC_ACQUIRE); }
 
@@ -94,11 +94,11 @@ static void on_language(void *ctx, const char *key, const char *value) {
 
 static void on_size(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
-    int pct = !strcmp(value, "small") ? 85 : !strcmp(value, "large") ? 125 : 100;
-    __atomic_store_n(&g.zoom_pct, pct, __ATOMIC_RELAXED);
+    int k = !strcmp(value, "small") ? 867 : !strcmp(value, "large") ? 1333 : 1000;   // ui.md#the-frame
+    __atomic_store_n(&g.zoom, k, __ATOMIC_RELAXED);
 }
 
-int ui_size_percent(void) { return __atomic_load_n(&g.zoom_pct, __ATOMIC_RELAXED); }
+int ui_size_percent(void) { return (__atomic_load_n(&g.zoom, __ATOMIC_RELAXED) + 5) / 10; }
 
 // The monitor's settings: its copy, the frame ring on or off, and its thread woken to show or hide it at once.
 // doc: docs/dev/reference/perf-monitor.md#options
@@ -209,7 +209,7 @@ static void restart(void) {
 }
 
 // ---- the performance monitor (the menu's thread). doc: docs/dev/reference/perf-monitor.md#how-it-works
-static float zoom(void) { return (float)__atomic_load_n(&g.zoom_pct, __ATOMIC_RELAXED) / 100.0f; }
+static float zoom(void) { return (float)__atomic_load_n(&g.zoom, __ATOMIC_RELAXED) / 1000.0f; }
 
 // The mode now, and what a change of it means: shown again (its model starts empty), hidden (its time counted).
 static UiPerfMode monitor_mode(uint64_t now) {
@@ -323,8 +323,11 @@ static void toggle_fullscreen(void) {
 }
 
 // ---- a frame: the controller applet's screen while it is in front, the menu over it while open
-static void prompts(UiViewOptions *o) {
-    o->paused = g.paused;
+static void prompts(UiViewOptions *o, uint64_t now) {
+    *o = (UiViewOptions){.pointer = g.input.used == UI_USED_MOUSE, .now_ns = now};
+    const PlatMouse *ms = &g.input.last.mouse;
+    o->mx = ms->inside ? ui_from_px_x(&g.list, (float)ms->x) : -1e6f;
+    o->my = ui_from_px_y(&g.list, (float)ms->y);
     o->position = !strcmp(cfg_str("face-buttons"), "position");
     o->family = g.input.used == UI_USED_PAD ? pl_buttons_family_of(g.input.pad_family) : "keyboard";
 }
@@ -380,7 +383,7 @@ static void frame(void) {
     }
     if (menu) {
         UiViewOptions o;
-        prompts(&o);
+        prompts(&o, now);
         ui_view_draw(&g.list, &g.menu, &o);
         g.frames++;
     }

@@ -65,6 +65,13 @@ void ui_rect_vgrad(UiList *l, UiRect r, uint32_t top, uint32_t bottom);
 // edges; more: a glow). The polygon is the solid part.
 void ui_convex(UiList *l, const float *xy, int n, uint32_t rgba, float fringe);
 void ui_round_rect(UiList *l, UiRect r, float radius, uint32_t rgba);
+// The same with a radius per corner: top-left, top-right, bottom-right, bottom-left (0: a square corner).
+void ui_round_rect4(UiList *l, UiRect r, const float radius[4], uint32_t rgba);
+// The outline of a rounded rectangle, `width` virtual units wide, inside r (CSS's border), one pixel wide at least.
+void ui_round_border(UiList *l, UiRect r, float radius, float width, uint32_t rgba);
+// The shadow a card r casts outside itself (CSS's box-shadow 0 dy blur): nothing is drawn under the card, which may
+// be see-through.
+void ui_shadow(UiList *l, UiRect r, float radius, float dy, float blur, uint32_t rgba);
 // A line through n points (virtual units, in order), `width` pixels wide with a one-pixel soft edge each side (anti-
 // aliased); its joins mitred, a sharp one cut short. Narrower than a pixel: one pixel at that share of the colour.
 void ui_polyline(UiList *l, const float *xy, int n, float width, uint32_t rgba);

@@ -20,6 +20,13 @@ int plat_socket_shutdown(PlatSocket fd, int how);
 int plat_socket_poll(PlatSocket fd, int events, int timeout_ms);
 int plat_socket_option(PlatSocket fd, int set, int level, int name, int *value);
 
+// ---- mesh VPNs (Tailscale and the like): each PC has one address of 100.64.0.0/10 (RFC 6598) with a /32 mask, so its
+// peers are no subnet of the adapter's though they are one tunnel away. Such an adapter's LAN is the whole /10.
+// doc: docs/dev/reference/network.md#mesh-vpns
+static inline int plat_mesh_address(uint32_t ip) { return ip >> 22 == 0x64400000u >> 22; }
+static inline int plat_mesh_link(uint32_t ip, uint32_t mask) { return mask == UINT32_MAX && plat_mesh_address(ip); }
+static inline uint32_t plat_link_mask(uint32_t ip, uint32_t mask) { return plat_mesh_link(ip, mask) ? 0xffc00000u : mask; }
+
 // ---- the on-link rule's answers, kept for datagrams (each platform's file asks the system; connect and accept always
 // do). Per destination and not per subnet: the answer is the system's own, whatever its rule is (Windows: the routing
 // table). An answer is used for PLAT_LINK_AGE_NS at most, so a cable, a Wi-Fi or a VPN that comes or goes is followed

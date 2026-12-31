@@ -23,7 +23,7 @@
 struct SaveFile {
     SaveFs *s;
     PlatFile *f;
-    int mode;
+    int mode, failed;   // failed: the host refused a write to it
     char path[SAVE_PATH_MAX + 1];
     SaveFile *next;
 };
@@ -34,18 +34,29 @@ struct SaveFs {
     char work[12];     // the working copy's folder: "working", or "working-<n>" beside one that cannot be deleted
     unsigned commit;   // N of c<N>, the last commit
     char backup[1100], session[32];   // where its copies go ("" for none), and the name of this run's
-    int backup_failed;
+    int backup_failed, unwritten;   // unwritten: the player was told that the host refuses writes
     PlatFile *held;    // <dir>.lock, this process's alone while the save is open (NULL: the host would not give one)
     SaveFile *open;    // the files open now
     SaveFs *next;      // the saves open now
 };
 
 static SaveFs *g_open;
+static void (*g_tell)(const char *dir);
 static PlatMutex g_open_lock = PLAT_MUTEX_INIT;
 
 // ---- host folders
 static void host(const SaveFs *s, const char *path, char *out) {
     snprintf(out, HOST_PATH, "%s/%s%s", s->dir, s->work, path);
+}
+
+void save_watch_failure(void (*tell)(const char *dir)) { g_tell = tell; }
+
+// What the host would not do for the game. doc: docs/dev/reference/saves.md#a-save-that-cannot-be-written
+static uint32_t refused(SaveFs *s, const char *what, const char *path) {
+    rt_say("save: cannot %s %s in %s on the host (disk full, or no permission?): the game goes on, not saved", what, path,
+           s->dir);
+    if (!__atomic_exchange_n(&s->unwritten, 1, __ATOMIC_ACQ_REL) && g_tell) g_tell(s->dir);
+    return R_FS_USABLE_SPACE_NOT_ENOUGH;
 }
 
 // ---- the save
@@ -197,6 +208,25 @@ void save_keep_backups(SaveFs *s, const char *dir) {
     plat_mutex_unlock(&s->lock);
 }
 
+// doc: docs/dev/reference/saves.md#a-save-the-game-cannot-read
+int save_keep_unreadable(char *where, size_t cap) {
+    char cur[HOST_PATH], dir[HOST_PATH];
+    int kept = 0;
+    where[0] = 0;
+    plat_mutex_lock(&g_open_lock);
+    SaveFs *s = g_open;   // the game mounts one save, its user's
+    if (s) {
+        plat_mutex_lock(&s->lock);
+        snprintf(cur, sizeof cur, "%s/c%u", s->dir, s->commit);
+        if (*s->backup) snprintf(dir, sizeof dir, "%s", s->backup);
+        else snprintf(dir, sizeof dir, "%s.unreadable", s->dir);
+        kept = save_keep_aside(dir, cur, where, cap);
+        plat_mutex_unlock(&s->lock);
+    }
+    plat_mutex_unlock(&g_open_lock);
+    return kept;
+}
+
 void save_close(SaveFs *s) {
     if (!s) return;
     while (s->open) save_file_close(s->open);
@@ -215,7 +245,7 @@ void save_close(SaveFs *s) {
 static uint32_t commit(SaveFs *s) {
     plat_mutex_lock(&s->lock);
     for (SaveFile *f = s->open; f; f = f->next) {
-        if (f->mode & SAVE_OPEN_WRITE) {
+        if ((f->mode & SAVE_OPEN_WRITE) && !f->failed) {
             plat_mutex_unlock(&s->lock);
             return R_FS_WRITE_MODE_FILE_NOT_CLOSED;
         }
@@ -238,7 +268,8 @@ static uint32_t commit(SaveFs *s) {
         back_up(s, next);
     }
     plat_mutex_unlock(&s->lock);
-    if (!ok) rt_fatal("save: the commit of %s could not be written (disk full?)", s->dir);
+    if (!ok) return refused(s, "write the commit", name);   // the last one is whole; the working copy keeps the changes
+    __atomic_store_n(&s->unwritten, 0, __ATOMIC_RELEASE);
     rt_log("save: %s committed (%s)", s->dir, name);
     return 0;
 }
@@ -309,7 +340,7 @@ static uint32_t create_file(SaveFs *s, const char *path, uint64_t size) {
     host(s, path, h);
     if (plat_path_kind(h)) return R_FS_PATH_ALREADY_EXISTS;
     if (!parent_ok(s, path)) return R_FS_PATH_NOT_FOUND;
-    if (!plat_file_create(h, size)) rt_fatal("save: cannot create %s (%llu bytes) on the host", h, (unsigned long long)size);
+    if (!plat_file_create(h, size)) return refused(s, "create", path);
     return 0;
 }
 
@@ -318,7 +349,7 @@ static uint32_t delete_file(SaveFs *s, const char *path) {
     host(s, path, h);
     if (plat_path_kind(h) != 1) return R_FS_PATH_NOT_FOUND;
     if (locked(s, path)) return R_FS_TARGET_LOCKED;
-    if (!plat_file_delete(h)) rt_fatal("save: cannot delete %s on the host", h);
+    if (!plat_file_delete(h)) return refused(s, "delete", path);
     return 0;
 }
 
@@ -327,7 +358,7 @@ static uint32_t create_dir(SaveFs *s, const char *path) {
     host(s, path, h);
     if (plat_path_kind(h)) return R_FS_PATH_ALREADY_EXISTS;
     if (!parent_ok(s, path)) return R_FS_PATH_NOT_FOUND;
-    if (!plat_dir_create(h)) rt_fatal("save: cannot create the folder %s on the host", h);
+    if (!plat_dir_create(h)) return refused(s, "create the folder", path);
     return 0;
 }
 
@@ -347,7 +378,7 @@ static uint32_t delete_dir(SaveFs *s, const char *path, int recursive) {
     int any = 0;
     if (!recursive && plat_dir_list(h, count_entry, &any) > 0) return R_FS_DIRECTORY_NOT_EMPTY;
     if (locked(s, path)) return R_FS_TARGET_LOCKED;
-    if (!host_tree_remove(h)) rt_fatal("save: cannot delete the folder %s on the host", h);
+    if (!host_tree_remove(h)) return refused(s, "delete the folder", path);
     return 0;
 }
 
@@ -356,7 +387,7 @@ static uint32_t clean_dir(SaveFs *s, const char *path) {
     host(s, path, h);
     if (plat_path_kind(h) != 2) return R_FS_PATH_NOT_FOUND;
     if (locked(s, path)) return R_FS_TARGET_LOCKED;
-    if (!host_tree_clear(h)) rt_fatal("save: cannot empty the folder %s on the host", h);
+    if (!host_tree_clear(h)) return refused(s, "empty the folder", path);
     return 0;
 }
 
@@ -368,7 +399,7 @@ static uint32_t rename_entry(SaveFs *s, const char *from, const char *to, int di
     if (plat_path_kind(b)) return R_FS_PATH_ALREADY_EXISTS;
     if (!parent_ok(s, to)) return R_FS_PATH_NOT_FOUND;
     if (locked(s, from)) return R_FS_TARGET_LOCKED;
-    if (!plat_rename(a, b)) rt_fatal("save: cannot rename %s to %s on the host", a, b);
+    if (!plat_rename(a, b)) return refused(s, "rename", from);
     return 0;
 }
 
@@ -409,7 +440,12 @@ uint32_t save_file_open(SaveFs *s, const char *path, int mode, SaveFile **out) {
         return R_FS_PATH_NOT_FOUND;
     }
     SaveFile *f = calloc(1, sizeof *f);
-    if (!f || !(f->f = plat_file_open_rw(h))) rt_fatal("save: cannot open %s on the host", h);
+    if (!f) rt_fatal("save: out of host memory");
+    if (!(f->f = plat_file_open_rw(h))) {
+        plat_mutex_unlock(&s->lock);
+        free(f);
+        return refused(s, "open", path);
+    }
     f->s = s;
     f->mode = mode;
     snprintf(f->path, sizeof f->path, "%s", path);
@@ -452,23 +488,29 @@ uint32_t save_file_read(SaveFile *f, uint64_t off, void *dst, uint64_t n, uint64
     return 0;
 }
 
+// The game does not close a file whose write failed (NRO+0x119A490): this one no longer holds the commits back.
+static uint32_t file_refused(SaveFile *f, const char *what) {
+    f->failed = 1;
+    return refused(f->s, what, f->path);
+}
+
 uint32_t save_file_write(SaveFile *f, uint64_t off, const void *src, uint64_t n, int flush) {
     if (!(f->mode & SAVE_OPEN_WRITE)) return R_FS_WRITE_NOT_PERMITTED;
     uint64_t size;
     save_file_size(f, &size);
     if (off + n > size && !(f->mode & SAVE_OPEN_APPEND)) return R_FS_FILE_EXTENSION_WITHOUT_APPEND;
-    if (n && plat_file_pwrite(f->f, src, n, off) != (int64_t)n) rt_fatal("save: cannot write %s on the host", f->path);
+    if (n && plat_file_pwrite(f->f, src, n, off) != (int64_t)n) return file_refused(f, "write");
     return flush ? save_file_flush(f) : 0;
 }
 
 uint32_t save_file_set_size(SaveFile *f, uint64_t n) {
     if (!(f->mode & SAVE_OPEN_WRITE)) return R_FS_WRITE_NOT_PERMITTED;
-    if (!plat_file_set_size(f->f, n)) rt_fatal("save: cannot resize %s on the host", f->path);
+    if (!plat_file_set_size(f->f, n)) return file_refused(f, "resize");
     return 0;
 }
 
 uint32_t save_file_flush(SaveFile *f) {
-    if ((f->mode & SAVE_OPEN_WRITE) && !plat_file_flush(f->f)) rt_fatal("save: cannot flush %s on the host", f->path);
+    if ((f->mode & SAVE_OPEN_WRITE) && !plat_file_flush(f->f)) return file_refused(f, "flush");
     return 0;
 }
 

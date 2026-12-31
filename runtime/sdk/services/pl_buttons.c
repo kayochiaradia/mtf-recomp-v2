@@ -290,6 +290,32 @@ void pl_buttons_layout(uint8_t *font, uint32_t size, const PlButtonMap *m, PadLa
         }
 }
 
+// ---- the game's own button pictures
+
+enum { LETTERS_USUAL = 0xE4 };   // A, B, X, Y, each itself
+static uint32_t g_letters = LETTERS_USUAL;   // atomic: the game's threads draw texts while its step changes the icons
+
+uint32_t pl_buttons_letters(const char *family, int position, PadLayout layout) {
+    if (!strcmp(family, "keyboard")) return LETTERS_USUAL;
+    // the families whose pads print A, B, X, Y in Xbox's places: by position A is pressed by the button printed B
+    int traded = position && (!strcmp(family, "xbox") || !strcmp(family, "xbox360") || !strcmp(family, "steam"));
+    uint32_t out = 0;
+    for (int t = 0; t < 4; t++) {
+        int source = pad_layout_source(layout, t);
+        out |= (uint32_t)(source > 3 ? t : source ^ traded) << (2 * t);   // no letter there: the game's picture
+    }
+    return out;
+}
+
+uint32_t text_icon(uint32_t place) {
+    static const uint8_t PICTURES[2][4] = {{0x01, 0x02, 0x05, 0x06}, {0x29, 0x2A, 0x2D, 0x2E}};   // icon_, red_icon_
+    uint32_t letters = __atomic_load_n(&g_letters, __ATOMIC_RELAXED);
+    for (int red = 0; red < 2 && letters != LETTERS_USUAL; red++)
+        for (int t = 0; t < 4; t++)
+            if (PICTURES[red][t] == place) return PICTURES[red][letters >> (2 * t) & 3];
+    return place;
+}
+
 // ---- the family shown now
 
 // The least time between two families: a change makes the game draw every text again (glyph_cache_full).
@@ -315,6 +341,8 @@ static int draw_family(const char *family, int position) {
     int ok = pl_buttons_apply(g.work, g.pristine, g.size, g.map, family, position, g.keys, why, sizeof why);
     if (!ok) rt_say("pl: button icons: %s; the Nintendo ones are shown", why);
     else if (strcmp(family, "keyboard")) pl_buttons_layout(g.work, g.size, g.map, pad_layout_now());
+    __atomic_store_n(&g_letters, ok ? pl_buttons_letters(family, position, pad_layout_now()) : LETTERS_USUAL,
+                     __ATOMIC_RELAXED);
     g.family = family, g.position = position;
     return ok;
 }

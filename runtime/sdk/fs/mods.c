@@ -219,6 +219,29 @@ static int file_sum(ModFile *f, uint8_t *b, uint32_t *sum) {
     return 1;
 }
 
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// "FSTM", its INFO block at the u32 +0x18, and there the reference to the stream's facts: their block's bytes at +0x14.
+uint32_t mods_stream_block(const uint8_t *head, uint64_t n) {
+    if (n < 0x1c || memcmp(head, "FSTM\xff\xfe", 6)) return 0;
+    uint64_t info = le32(head + 0x18);
+    if (info + 16 > n || memcmp(head + info, "INFO", 4)) return 0;
+    uint64_t facts = info + 8 + le32(head + info + 12);
+    return facts + 0x18 > n ? 0 : le32(head + facts + 0x14);
+}
+
+// 0: a music file the game would not play. Its player gives up on blocks above 0x2000 bytes (NRO+0x44460), in silence.
+enum { STREAM_BLOCK = 0x2000, STREAM_HEAD = 512 };
+static int playable(const ModFile *f, uint8_t *b) {
+    size_t n = strlen(f->rel);
+    if (n < 6 || strcmp(f->rel + n - 6, ".bfstm") || !plain(f, 0, b, STREAM_HEAD)) return 1;
+    uint32_t block = mods_stream_block(b, STREAM_HEAD);
+    if (block <= STREAM_BLOCK) return 1;
+    rt_say("mods: %s: blocks of %u bytes, and the game plays none above %d: its own file is used. Make it with blocks "
+           "of 8192 bytes", f->path, block, STREAM_BLOCK);
+    return 0;
+}
+
 int mods_apply(uint8_t *nro, uint64_t size) {
     if (!g_n) return 0;
     A42Table t;
@@ -249,6 +272,7 @@ int mods_apply(uint8_t *nro, uint64_t size) {
             continue;
         }
         f->used = 1;
+        if (!playable(f, b)) continue;
         a42_set(&t, i, f->size, f->at - g_file_at, sum);
         rt_log("mods: %s: %s", g_mod[f->mod], name);
         replaced++;

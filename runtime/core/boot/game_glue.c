@@ -38,7 +38,7 @@ const GameGlue *game_glue(void) {
     if (!g.version) {
         MOD_LIFTED(FILL)
         NRO_LIFTED(SHA)
-        g = (GameGlue){GAME_VERSION, mods, is_nro, nro_sha, MOD_COUNT, mods[0].base, 0};
+        g = (GameGlue){GAME_VERSION, mods, is_nro, nro_sha, MOD_COUNT, mods[0].base, 0, GAME_MATCH_STEP_SITES};
         for (int k = 0; k < MOD_COUNT; k++) {
             if (mods[k].base < g.lo) g.lo = mods[k].base;
             if (mods[k].base + mods[k].size > g.hi) g.hi = mods[k].base + mods[k].size;

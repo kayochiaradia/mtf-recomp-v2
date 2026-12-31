@@ -32,4 +32,10 @@ int ui_hd_texts(const UiMenu *m, int index, char *label, size_t lcap, char *valu
 void ui_hd_help(const UiMenu *m, int index, char *title, size_t tcap, char *help, size_t hcap, char *more,
                 size_t mcap);
 void ui_hd_head(const UiMenu *m, int index, char *out, size_t cap);   // a head item's title
-int ui_hd_changed(int index);   // the option is not at RenHDrum's recommended value (the list's dot)
+int ui_hd_changed(int index);   // the option is not at RenHDrum's recommended value
+// The control an item's row has: a check box (on), a slider (at, 0 to 1), a choice, or none (an action).
+typedef enum { UI_HD_ACTION, UI_HD_CHECK, UI_HD_SLIDER, UI_HD_CHOICE } UiHdControl;
+UiHdControl ui_hd_control(const UiMenu *m, int index, int *on, float *at);
+void ui_hd_slide(int index, float at);   // a slider's value from its place on the track
+int ui_hd_options(int index, UiOption *out, int cap, int *cur);   // ui_menu_options for an item of this page
+void ui_hd_choose(int index, int k);     // takes value k of them

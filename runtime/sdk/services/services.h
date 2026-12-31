@@ -32,6 +32,7 @@ int am_storage_read(IpcObject *o, void *out, uint64_t cap, uint64_t *size);
 int settings_language(void);                 // the system language's number (option `language`)
 int settings_language_index(const char *code);   // a LanguageCode string's number, -1 when the console has none
 int settings_language_from_tag(const char *tag); // a BCP 47 tag's nearest console language, -1 when none
+int settings_title_language(int system);      // the closest language the game has to a console language, by number
 uint64_t settings_language_code(int index);  // the LanguageCode: the string in a u64, zero-padded
 
 // account_store.c: the console's one user account, made at the first run and kept in <save-dir>/account/

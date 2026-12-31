@@ -21,6 +21,7 @@
 #include "applet_controller.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "applet_library.h"
@@ -118,7 +119,7 @@ static int answer(LibApplet *a, ControllerAppletView *v) {
     uint64_t prev = ~0ull;
     uint32_t last = ~0u;
     for (;;) {
-        if (lib_applet_exit_requested(a)) return 0;
+        if (a && lib_applet_exit_requested(a)) return 0;   // a: NULL for a notice of ours
         NpadPlayersNow now;
         const char *before[CONTROLLER_APPLET_PLAYERS];
         memcpy(before, v->family, sizeof before);
@@ -196,13 +197,40 @@ static uint32_t run(LibApplet *a) {
 }
 
 // The error viewer shares the controller overlay, input and watchdog suspension.
-void applet_show_error(LibApplet *a, uint32_t result) {
-    ControllerAppletView v = {.screen = APPLET_ERROR_VIEW, .max = CONTROLLER_APPLET_PLAYERS, .error_code = result};
+void applet_show_error(LibApplet *a, uint32_t result, const char *title_key, const char *body_key) {
+    ControllerAppletView v = {.screen = title_key ? APPLET_NOTICE_VIEW : APPLET_ERROR_VIEW, .error_code = result,
+                              .max = CONTROLLER_APPLET_PLAYERS, .title_key = title_key, .body_key = body_key};
     npad_applet_hold(1);
     answer(a, &v);
     v.active = 0;
     publish(&v);
     npad_applet_hold(0);
+}
+
+static void notice_main(void *arg) {
+    ControllerAppletView *v = arg;
+    npad_applet_hold(1);
+    answer(NULL, v);
+    v->active = 0;
+    publish(v);
+    npad_applet_hold(0);
+    rt_log("applet: the notice %s was read", v->title_key);
+    free(v);
+}
+
+int applet_show_notice(const char *title_key, const char *body_key, const char *path) {
+    plat_mutex_lock(&g.lock);
+    int can = g.nobs > 0 && !g.view.active;
+    plat_mutex_unlock(&g.lock);
+    ControllerAppletView *v = can ? calloc(1, sizeof *v) : NULL;
+    if (!v) return 0;
+    v->screen = APPLET_NOTICE_VIEW, v->max = CONTROLLER_APPLET_PLAYERS;
+    v->title_key = title_key, v->body_key = body_key;
+    snprintf(v->path, sizeof v->path, "%s", path);
+    PlatThread *t = plat_thread_start(notice_main, v, 0, "notice");
+    if (!t) free(v);
+    else plat_thread_detach(t);
+    return t != NULL;
 }
 
 const LibAppletKind APPLET_CONTROLLER = {0x0100000cu, "controller applet", run};

@@ -51,6 +51,10 @@ uint32_t step_rate_push_bits(uint32_t add);
 // What a move over the step is multiplied by to be a speed: the inverse of step_rate_seconds_bits.
 uint32_t step_rate_per_bits(uint32_t bits);
 uint32_t step_rate_count_bits(uint32_t sum, uint32_t old);
+// The game-speed float as the game stored it, for a test on its value; and the sum old + added of a place whose speed
+// already takes the game speed.
+uint32_t step_rate_own_bits(uint32_t speed);
+uint32_t step_rate_moved_bits(uint32_t sum, uint32_t added, uint32_t old);
 // A draw of 0-99 that acts when low: 99 on a step that begins no game step.
 uint32_t step_rate_chance(uint32_t draw);
 // The ball's: its wait after a contact, minus that wait less what is left of the step; the 64ths and the distance (a
@@ -90,6 +94,14 @@ void step_rate_whole_end(uint32_t *speed);
 uint32_t step_rate_walk_speed(uint32_t old, uint32_t game);
 uint32_t step_rate_walk_place(uint32_t game, uint32_t place, uint32_t old, uint32_t speed);
 uint32_t step_rate_walk_cut(uint32_t cut, uint32_t old, uint32_t speed);
+// Generated code (STEP_SOUND_SITES), the pass of the game's sound: its counts (delays and fades) move while
+// rt_sound_tick is not 0. step_rate_sound_sent: the step's job asks for this pass (its thread, just before it);
+// step_rate_sound_begin: a pass begins, under the game's lock. A pass the job asked for counts once a game step; one a
+// load's or a movie's own loop asks for always counts, as no step begins there.
+// doc: docs/dev/reference/audio.md#sounds-by-the-step
+extern int rt_sound_tick;
+void step_rate_sound_sent(void);
+void step_rate_sound_begin(void);
 // The application's focus (sdk/services/applet.c, any thread): out of it (the settings menu standing for HOME, a library
 // applet in front) the game is paused or behind the applet, and its steps run at 60 whatever it stores.
 // doc: docs/dev/reference/frame-pipeline.md#the-match-signal

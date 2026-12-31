@@ -4,7 +4,13 @@
 #include "base/cfg.h"
 #include "base/log.h"
 #include "base/step_settings.h"
+#include "base/version.h"
+#include "memory/mem.h"
 #include "platform/plat_socket.h"
+#include "services/lan.h"
+#include "services/ldn_build.h"
+#include "services/ldn_key.h"
+#include "services/net_match.h"
 #include "services/services.h"
 
 static IpcObject *child(IpcObject *parent, int cmd, IpcRequest *q) {
@@ -467,6 +473,7 @@ static void local_play(Cpu *c) {
     args[120] = 42;
     args[140] = 9;
     memcpy(args + 68, "player", 6);
+    args[0] = 1, args[2] = 4, memcpy(args + 4, "1234", 4);   // the room's passphrase
     CHECK_EQ(st_call(host, 202, &q, &s), 0);
     CHECK(services_net_session_active());
     CHECK_EQ(step_settings_cap(), 60);   // the match's protocol counts 60 steps a second
@@ -496,6 +503,10 @@ static void local_play(Cpu *c) {
     q.x[0].size = 0x480;
     CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 113));
     args[116] = 9;
+    CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 67));   // without the passphrase
+    args[2] = 4, memcpy(args + 4, "1235", 4);
+    CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 67));   // with another
+    args[7] = '4';
     args[0] = 1;
     CHECK_EQ(st_call(host, 207, &q, &s), 0);
     CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 67));
@@ -574,6 +585,11 @@ static void lan_request(Cpu *c) {
     cfg_set("lan-peer", "192.0.2.1", "selftest");
     CHECK_EQ(st_call(req, 4, &q, &s), 0);
     CHECK_EQ(st_call(req, 1, &q, &s), R_MODULE(110, 300));
+    CHECK(nifm_lan_refused());   // the error viewer then speaks of this PC's network, not of the internet
+    args[0] = 0;
+    CHECK_EQ(st_call(req, 11, &q, &s), 0);
+    CHECK_EQ(st_call(req, 4, &q, &s), 0);
+    CHECK(!nifm_lan_refused());
     ipc_object_unref(req);
     ipc_object_unref(general);
     ipc_object_unref(root);
@@ -613,7 +629,198 @@ static void links(Cpu *c) {
     CHECK_EQ(plat_links_find(&l, 0xc0a8010e, T + PLAT_LINK_AGE_NS), 1);
 }
 
+// A mesh VPN's adapter (one address of 100.64.0.0/10 with a /32 mask) has the whole /10 as its LAN; nothing else does.
+// doc: docs/dev/reference/network.md#mesh-vpns
+static void mesh(Cpu *c) {
+    (void)c;
+    CHECK_EQ(plat_link_mask(0x64551234, UINT32_MAX), 0xffc00000u);   // 100.85.18.52/32
+    CHECK_EQ(plat_link_mask(0x647fffff, UINT32_MAX), 0xffc00000u);
+    CHECK_EQ(plat_link_mask(0x64800001, UINT32_MAX), UINT32_MAX);    // 100.128.0.1 is on the internet
+    CHECK_EQ(plat_link_mask(0x643fffff, UINT32_MAX), UINT32_MAX);
+    CHECK_EQ(plat_link_mask(0x64551234, 0xffffff00), 0xffffff00u);   // a subnet of its own keeps it
+    CHECK_EQ(plat_link_mask(0x0a000001, UINT32_MAX), UINT32_MAX);
+    CHECK(plat_mesh_address(0x64400000) && !plat_mesh_address(0xc0a80001));
+    // a datagram larger than the buffer gives the part that fits, not an error (Winsock's WSAEMSGSIZE)
+    PlatSocket a, b;
+    PlatEndpoint home = {{0, 0}, {127, 0, 0, 1}}, from;
+    CHECK_EQ(plat_socket_open(2, 0, &a), 0);
+    CHECK_EQ(plat_socket_open(2, 0, &b), 0);
+    CHECK(!plat_socket_bind(b, &home) && !plat_socket_name(b, 0, &home));
+    for (int k = 0; k < 2; k++) {
+        char cut[4] = "";
+        CHECK_EQ(plat_socket_send(a, "sixsix", 6, 0, &home), 6);
+        CHECK(plat_socket_poll(b, 1, 1000) > 0);
+        CHECK_EQ(plat_socket_recv(b, cut, sizeof cut, 0, k ? &from : NULL), 4);
+        CHECK(!memcmp(cut, "sixs", 4));
+    }
+    plat_socket_close(a), plat_socket_close(b);
+    // a PC with no such adapter reaches none of those addresses: the rule opened nothing by itself
+    uint32_t ip, mask;
+    if (plat_socket_interface(0, &ip, &mask) && !plat_mesh_address(ip)) {
+        PlatSocket s;
+        CHECK_EQ(plat_socket_open(2, 0, &s), 0);
+        PlatEndpoint out = {{0, 9}, {8, 8, 8, 8}};
+        CHECK_EQ(plat_socket_send(s, "x", 1, 0, &out), -101);
+        plat_socket_close(s);
+    }
+}
+
+// ---- the build check of a room, against a PC of another build played by the test over the loopback
+// doc: docs/dev/reference/network.md#the-build-check
+enum { WIRE_HEADER = 32, WIRE_NODE = 64, WIRE_ROOM = 0x480, WIRE_TAIL = 1004, NODE_TAG = 48 };
+enum { WIRE_DISCOVER = 1, WIRE_OFFER = 2, WIRE_JOIN = 3, WIRE_ROSTER = 4, WIRE_REJECT = 8 };
+
+// Asks and waits for an answer of up to 1 s: its kind, 0 for none.
+static int ask(PlatSocket s, const PlatEndpoint *to, const uint8_t *packet, int n, uint8_t *reply, int cap) {
+    CHECK_EQ(plat_socket_send(s, packet, n, 0, to), n);
+    if (plat_socket_poll(s, 1, 1000) <= 0) return 0;
+    PlatEndpoint from;
+    return plat_socket_recv(s, reply, cap, 0, &from) >= WIRE_HEADER ? reply[4] : 0;
+}
+
+// The other build's host: answers one search with its offer, then ends.
+typedef struct { PlatSocket fd; uint8_t *offer; } BuildHost;
+static void answer_search(void *arg) {
+    BuildHost *h = arg;
+    uint8_t asked[2048];
+    PlatEndpoint from;
+    if (plat_socket_poll(h->fd, 1, 2000) <= 0 || plat_socket_recv(h->fd, asked, sizeof asked, 0, &from) < WIRE_HEADER) return;
+    memcpy(h->offer, asked, 16), h->offer[4] = WIRE_OFFER;       // the magic and the search's token
+    memcpy(h->offer + 16, h->offer + WIRE_HEADER + 16, 16);      // the room's session
+    plat_socket_send(h->fd, h->offer, WIRE_HEADER + WIRE_ROOM, 0, &from);
+}
+
+static void builds(Cpu *c) {
+    (void)c;
+    uint8_t tag[LDN_BUILD_TAG], none[LDN_BUILD_TAG] = {0};
+    char got[LDN_BUILD_TEXT];
+    ldn_build_stamp(tag);
+    ldn_build_take(tag, got);
+    CHECK(ldn_build_same(got) && !strncmp(got, rt_version(), strlen(got)) && got[0] >= '0' && got[0] <= '9');
+    CHECK(!memcmp(tag, none, sizeof tag));                       // the game never sees it
+    ldn_build_take(none, got);
+    CHECK(!got[0] && !ldn_build_same(got) && !ldn_build_later(got));   // a build from before the check
+    memcpy(tag, "MTFv9.9.9", 10);
+    ldn_build_take(tag, got);
+    CHECK(!strcmp(got, "9.9.9") && !ldn_build_same(got) && ldn_build_later(got));
+    memcpy(tag, "MTFv1\n%s", 9);                                 // not a version: as none
+    ldn_build_take(tag, got);
+    CHECK(!got[0]);
+
+    const char *ip = cfg_str("lan-ip"), *peer = cfg_str("lan-peer");
+    uint64_t ptr = st_alloc(0x1000);
+    uint8_t args[192] = {0};
+    IpcRequest q = {.in = args, .in_size = sizeof args, .send_pid = 1};
+    IpcResponse s;
+    IpcObject *root = ipc_service_open("ldn:u"), *host = child(root, 0, &q);
+    ipc_object_unref(root);
+    cfg_set("lan-ip", "127.0.0.1", "selftest"), cfg_set("lan-peer", "127.0.0.2", "selftest");
+    CHECK_EQ(st_call(host, 402, &q, &s), 0);
+    CHECK_EQ(st_call(host, 200, &q, &s), 0);
+    args[138] = 4;                                               // up to 4 players
+    CHECK_EQ(st_call(host, 202, &q, &s), 0);
+
+    static uint8_t packet[WIRE_HEADER + WIRE_NODE + LDN_KEY], reply[2048];
+    PlatSocket fd;
+    PlatEndpoint me = {{0}, {127, 0, 0, 2}}, to = {{11452 >> 8, 11452 & 255}, {127, 0, 0, 1}};
+    CHECK_EQ(plat_socket_open(2, 0, &fd), 0);
+    CHECK_EQ(plat_socket_bind(fd, &me), 0);
+    memcpy(packet, "LDN1", 4), packet[8] = 7;                    // the magic, a token
+    packet[4] = WIRE_DISCOVER;
+    CHECK_EQ(ask(fd, &to, packet, WIRE_HEADER, reply, sizeof reply), WIRE_OFFER);
+    CHECK(!memcmp(reply + WIRE_HEADER + WIRE_TAIL, "MTFv", 4));  // the room says its build
+    memcpy(packet + 16, reply + 16, 16);                         // its session
+    packet[4] = WIRE_JOIN;
+    uint8_t *node = packet + WIRE_HEADER;
+    memcpy(node, (uint8_t[]){2, 0, 0, 127, 2, 1, 127, 0, 0, 2, 0, 1}, 12);
+    CHECK_EQ(ask(fd, &to, packet, sizeof packet, reply, sizeof reply), WIRE_REJECT);   // no build
+    memcpy(node + NODE_TAG, "MTFv9.9.9", 9);
+    CHECK_EQ(ask(fd, &to, packet, sizeof packet, reply, sizeof reply), WIRE_REJECT);   // another
+    ldn_build_stamp(node + NODE_TAG);
+    CHECK_EQ(ask(fd, &to, packet, sizeof packet, reply, sizeof reply), WIRE_REJECT);   // this one, no passphrase shown
+    const uint8_t open_room[LDN_SECURITY] = {0};
+    ldn_key(packet + WIRE_HEADER + WIRE_NODE, open_room, packet + 16, 7);
+    CHECK_EQ(ask(fd, &to, packet, sizeof packet, reply, sizeof reply), WIRE_ROSTER);
+    // the same PC again with a new join, the old one still listed: let in at once, not twice
+    packet[8] = 9;
+    plat_socket_send(fd, packet, sizeof packet, 0, &to);         // the old join's key: left out, no answer
+    ldn_key(packet + WIRE_HEADER + WIRE_NODE, open_room, packet + 16, 9);
+    int back = 0;
+    for (int i = 0; i < 5 && !back; i++)                         // past the old join's half-second rosters
+        back = ask(fd, &to, packet, sizeof packet, reply, sizeof reply) == WIRE_ROSTER && reply[8] == 9;
+    CHECK(back);
+    q.b[0] = (IpcBuf){ptr, WIRE_ROOM}, q.nb = 1;
+    CHECK_EQ(st_call(host, 1, &q, &s), 0);
+    const uint8_t *room = (const uint8_t *)(uintptr_t)ptr;
+    CHECK_EQ(room[103], 2);
+    for (int i = 0; i < LDN_BUILD_TAG; i++) CHECK(!room[WIRE_TAIL + i] && !room[104 + WIRE_NODE + NODE_TAG + i]);
+    CHECK_EQ(st_call(host, 201, &q, &s), 0);
+
+    // the other way: a room of another build is found, and joining it answers the game's own "versions differ"
+    IpcObject *root2 = ipc_service_open("ldn:u"), *guest = child(root2, 0, &q);
+    ipc_object_unref(root2), ipc_object_unref(host);
+    plat_socket_close(fd);
+    CHECK_EQ(plat_socket_open(2, 0, &fd), 0);
+    to.ip[3] = 2;   // the test is the host now, at 127.0.0.2
+    CHECK_EQ(plat_socket_bind(fd, &to), 0);
+    CHECK_EQ(st_call(guest, 402, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 300, &q, &s), 0);
+    static uint8_t offer[WIRE_HEADER + WIRE_ROOM];
+    memcpy(offer + WIRE_HEADER, reply + WIRE_HEADER, WIRE_ROOM);
+    uint8_t *r = offer + WIRE_HEADER;
+    r[103] = 1, memset(r + 104 + WIRE_NODE, 0, WIRE_NODE), memcpy(r + 104, (uint8_t[]){2, 0, 0, 127}, 4);
+    static const struct { const char *tag; uint32_t result; } OTHERS[] = {
+        {"MTFv9.9.9", R_MODULE(203, 113)}, {"\0\0\0\0\0\0\0\0\0", R_MODULE(203, 114)}};
+    for (int i = 0; i < 2; i++) {
+        memset(r + WIRE_TAIL, 0, LDN_BUILD_TAG), memcpy(r + WIRE_TAIL, OTHERS[i].tag, 9);
+        BuildHost h = {fd, offer};
+        PlatThread *t = plat_thread_start(answer_search, &h, 0, "another build");
+        memset(args, 0, sizeof args);
+        q.b[0] = (IpcBuf){ptr, WIRE_ROOM}, q.nb = 1, q.nx = 0;
+        CHECK_EQ(st_call(guest, 102, &q, &s), 0);
+        CHECK_EQ(s.out[0], 1);
+        plat_thread_join(t);
+        q.nb = 0, q.nx = 1, q.x[0] = (IpcBuf){ptr, WIRE_ROOM};
+        CHECK_EQ(st_call(guest, 302, &q, &s), OTHERS[i].result);
+    }
+    plat_socket_close(fd);
+    CHECK_EQ(st_call(guest, 401, &q, &s), 0);
+    ipc_object_unref(guest);
+    cfg_set("lan-ip", ip, "selftest"), cfg_set("lan-peer", peer, "selftest");
+}
+
+// The ping and the waits read from the game's objects, on a small image with the same shape; any pointer that leads
+// nowhere is no answer. doc: docs/dev/reference/network.md#ping-and-stalled-steps
+static void match(Cpu *c) {
+    (void)c;
+    NetMatch m;
+    CHECK(!services_net_session_active() && !net_match_now(&m));
+    const uint64_t at = st_alloc(0x6000);
+    uint8_t *p = (uint8_t *)(uintptr_t)at;
+    memset(p, 0, 0x6000);
+    const NetMatchSites sites = {.manager = 0, .transport = {{0x900, 0x10}, {0x910, 0x18}, {0x920, 0x20}}};
+    uint64_t *w = (uint64_t *)(void *)p;
+    CHECK(!net_match_read(&sites, at, &m));                      // no match
+    w[0] = at + 0x100, w[(0x100 + 0x70) / 8] = at + 0x200;       // the manager, its lockstep
+    w[(0x200 + 0x88) / 8] = 0x8000000000000005ull, w[(0x200 + 0x90) / 8] = 77ull << 32;   // three waits of 77
+    CHECK(net_match_read(&sites, at, &m));
+    CHECK(m.stalled == 3 && m.total == 77 && m.ping_ms == -1);   // no way to play yet
+    w[(0x200 + 8) / 8] = at + 0x400, w[0x400 / 8] = at + 0x910;   // the second transport
+    w[0x18 / 8] = at + 0x500, w[(0x500 + 0x10) / 8] = at + 0x600;
+    w[(0x600 + 0x41c8) / 8] = 48;
+    CHECK(net_match_read(&sites, at, &m) && m.ping_ms == -1);     // measured nothing yet
+    p[0x600 + 0x1068] = 1;
+    CHECK(net_match_read(&sites, at, &m) && m.ping_ms == 48);
+    w[(0x600 + 0x41c8) / 8] = UINT32_MAX;
+    CHECK(net_match_read(&sites, at, &m) && m.ping_ms == -1);
+    w[(0x500 + 0x10) / 8] = 0x18;                                // not mapped
+    CHECK(net_match_read(&sites, at, &m) && m.ping_ms == -1);
+    w[0] = 0x10;
+    CHECK(!net_match_read(&sites, at, &m));
+}
+
 const SelfTest st_network[] = {
+    {"network-mesh", NULL, mesh}, {"network-builds", NULL, builds}, {"network-match", NULL, match},
     {"network-ldn", NULL, local_play}, {"network-lan", NULL, lan_request},
     {"network-nifm",NULL,nifm}, {"network-ntc",NULL,ntc}, {"network-sockets",NULL,sockets}, {"network-descriptors",NULL,descriptors},
     {"network-links",NULL,links}, {"network-resolver",NULL,resolver}, {"network-ssl",NULL,ssl}, {NULL,NULL,NULL},

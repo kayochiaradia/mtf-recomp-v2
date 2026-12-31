@@ -15,6 +15,7 @@ typedef struct {
     float tracking;    // added after each character, virtual units (CSS letter-spacing)
     int upper;         // drawn in capitals (CSS text-transform: uppercase)
     uint32_t rgba;
+    UiFont font;
 } UiStyle;
 
 // The next code point of UTF-8 text at *s (advancing it); 0 at the end. A malformed byte reads as U+FFFD.
@@ -26,6 +27,10 @@ uint32_t ui_upper(uint32_t cp);
 float ui_text_width(const UiList *l, const char *s, const UiStyle *st);
 // Draws s with its baseline at y; returns its width.
 float ui_text(UiList *l, float x, float y, const char *s, const UiStyle *st);
+// The same on one line within `width` from x: cut at a letter with an ellipsis when it is wider. `align`: where a
+// text narrower than the width sits (UI_LEFT, UI_CENTRE, UI_RIGHT). Returns the width drawn.
+typedef enum { UI_LEFT, UI_CENTRE, UI_RIGHT } UiAlign;
+float ui_text_fit(UiList *l, float x, float y, float width, const char *s, const UiStyle *st, UiAlign align);
 // The baseline that centres a line of text of style st on cy (CSS's line box: the ascent and descent around it).
 float ui_baseline_centred(float cy, const UiStyle *st);
 // Draws s within `width` from (x, top), lines `line_h` apart (CSS line-height), at most max_lines (0: all); returns
@@ -49,6 +54,7 @@ float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, in
 typedef struct {
     float x0, x1;            // the line's or icon's left and right edges, pixels
     int32_t clip0, clip1;    // the clip's left and right then, pixels
-    char text[48];
+    int cut;                 // ui_text_fit shortened it (text is the whole one's beginning)
+    char text[96];
 } UiTextSeen;
 void ui_text_record(UiTextSeen *out, int cap, int *n);

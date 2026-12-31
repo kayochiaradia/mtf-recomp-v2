@@ -304,6 +304,7 @@ static void t_wide_picture(Cpu *c) {
     picture_shape_output(2560, 1440);   // the game's own shape: every answer is the game's
     CHECK(!picture_shape_wide(&w, &h));
     CHECK_EQ(layer_shape(0x101, 0, 1), 0);
+    CHECK_EQ(layer_shape(0x10B, 0, 1), 0);
     CHECK_EQ(layer_rect_bits(1280, LAYER_WIDTH_INT), 1280);
     CHECK_EQ(layer_side(2), 2);
     CHECK_EQ(hud_width(2560), 2560);
@@ -317,6 +318,13 @@ static void t_wide_picture(Cpu *c) {
     CHECK_EQ(layer_rect_bits(float_bits(2560), LAYER_WIDTH_FLOAT), float_bits(5120));
     CHECK_EQ(layer_rect_bits(7, LAYER_X), 0);
     CHECK_EQ(layer_side(1), 0);
+    layer_done();
+    CHECK_EQ(layer_shape(0x10B, 0, 1), 1);   // the notice about the controllers
+    CHECK_EQ(layer_rect_bits(2560, LAYER_WIDTH_INT), 5120);
+    layer_done();
+    CHECK_EQ(layer_shape(0x10C, 0, 1), 1);   // the loading ball
+    layer_done();
+    CHECK_EQ(layer_shape(0x2A, 0, 1), 0);    // the film's skip panel: edge to edge
     layer_done();
     CHECK_EQ(layer_shape(0x20, 1, 2), 1);    // a layer the game fits itself: its own player's view
     CHECK_EQ(layer_rect_bits(2560, LAYER_WIDTH_INT), 2560);

@@ -7,6 +7,7 @@
 #include "backend/gfx_backends.h"
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/result.h"
 #include "base/sha256.h"
 #include "dispatch.h"
 #include "loader/override.h"
@@ -537,6 +538,21 @@ static void t_sdk_overrides(Cpu *c) {
     VI("_ZN2nn2vi8FinalizeEv", 0);
 }
 
+// GameShare as the game asks for it: a window for each of three guests, the memory it allocates, then an error it
+// shows (never an abort). doc: docs/dev/reference/services.md#gameshare
+#define SP(sym, ...) ov(c, ov_streamplay_entries, ov_streamplay_count, "_ZN2nn10streamplay" sym, ARGS(__VA_ARGS__))
+static void t_gameshare(Cpu *c) {
+    SP("24CreateIndividualDisplaysEi", 3);
+    uint64_t w[3];
+    for (uint64_t i = 0; i < 3; i++) w[i] = SP("21GetNativeWindowHandleENS0_7GuestIdE", i);
+    CHECK(w[0] && w[1] && w[2] && w[0] != w[1] && w[1] != w[2]);
+    uint64_t size = SP("21GetRequiredMemorySizeENS0_14StreamPlayTypeENS0_13StreamingModeEi", 0, 1, 3);
+    CHECK(size && !(size & 0xfff));
+    CHECK_EQ((uint32_t)SP("10InitializeENS0_14StreamPlayTypeENS0_13StreamingModeEPvm", 0, 1, st_alloc(size), size),
+             STREAMPLAY_UNAVAILABLE);
+    SP("25DestroyIndividualDisplaysEv", 0);
+}
+
 // How the game gets NVN: nvnBootstrapLoader's override hands out the address of every procedure by name, and
 // nvnDeviceGetProcAddress the same; a call through it reaches the host function and is counted.
 static void procs_setup(void) {
@@ -553,6 +569,7 @@ static void t_procs(Cpu *c) {
     if (!boot) return;
     for (int i = 0; i < ov_nv_count; i++) CHECK(ovr_has(ov_nv_entries[i].symbol));
     for (int i = 0; i < ov_vi_count; i++) CHECK(ovr_has(ov_vi_entries[i].symbol));
+    for (int i = 0; i < ov_streamplay_count; i++) CHECK(ovr_has(ov_streamplay_entries[i].symbol));
     char *name = (char *)(uintptr_t)st_alloc(0x100);
     strcpy(name, "nvnDeviceGetProcAddress");
     uint64_t gpa = call(c, boot->fn, ARGS(P(name)));
@@ -884,6 +901,7 @@ const SelfTest st_gfx[] = {
     {"gfx-capture", NULL, t_capture},
     {"gfx-nvn-gpu-window", NULL, t_gpu_window},
     {"gfx-sdk-overrides", NULL, t_sdk_overrides},
+    {"gfx-gameshare", NULL, t_gameshare},
     {"gfx-nvn-procs", procs_setup, t_procs},
     {NULL, NULL, NULL},
 };

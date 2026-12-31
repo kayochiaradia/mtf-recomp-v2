@@ -69,6 +69,14 @@ owner = "runtime/gfx/vk"
 name = "dlss5"
 owner = "runtime/gfx/vk"
 
+[[capability]]
+name = "hit-vibration"
+owner = "runtime/input"
+
+[[capability]]
+name = "dualsense"
+owner = "runtime/input"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -135,7 +143,7 @@ sections = ["pacing", "rendering", "memory", "shaders", "system", "diagnostics"]
 
 [[page]]
 id = "players"
-sections = [""]
+sections = ["player1", "player2", "player3", "player4"]
 
 # The keyboard's keys, one row per button: drawn from the keyboard-map setting by the menu (plano-7 M3).
 [[page]]
@@ -874,7 +882,7 @@ key = "dlss-model"
 env = "MTF_DLSS_MODEL"
 type = "str"
 default = "default"
-help = "the DLSS model: default (the driver's choice for each quality), e, f, j, k, l or m"
+help = "the DLSS model: default (the driver's choice for each quality), j, k, l or m"
 
 [[option]]
 key = "dlss5"
@@ -923,7 +931,7 @@ help = "how far the picture moves toward the DLSS 5 model's, in percent (0: the 
 key = "dlss5-colour"
 env = "MTF_DLSS5_COLOUR"
 type = "int"
-default = "100"
+default = "0"
 min = 0
 max = 200
 help = "the DLSS 5 model's colours, in percent (0: the game's own in the model's light)"
@@ -978,7 +986,7 @@ key = "vk-neural-check"
 env = "MTF_VK_NEURAL_CHECK"
 type = "str"
 default = "off"
-help = "development: off, identity (DLSS 5's own passes around a copy of the model's input: the picture must not change) or flat (around one grey), without NVIDIA's file; input, answer, motion, edit or stripes (what the model is given, gives back, the motion it gets, its change from grey, and its input and answer in turns of 32 lines, which must line up) (neural-rendering.md#checking-it-without-the-model)"
+help = "development: off, identity (DLSS 5's own passes around a copy of the model's input: the picture must not change) or flat (around one grey), without NVIDIA's file; input, answer, motion, edit, stripes or compare (what the model is given, gives back, the motion it gets, its change from grey, its input and answer in turns of 32 lines, which must line up, and the picture without and with it in the same turns) (neural-rendering.md#checking-it-without-the-model)"
 
 [[option]]
 key = "vk-xess-path"
@@ -1435,7 +1443,7 @@ type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "HD rumble through RenHDrum on one controller that takes it (docs/user/controllers.md#vibration); 0: plain rumble"
+help = "HD rumble through RenHDrum on every player's controller that takes it (docs/user/controllers.md#vibration); 0: plain rumble"
 
 [[option]]
 key = "rumble-strength"
@@ -1445,6 +1453,155 @@ default = "130"
 min = 0
 max = 300
 help = "the plain rumble motors' strength in percent, on every controller HD rumble is not playing (input.md#plain-rumble); 0: still"
+
+[[option]]
+key = "hit-vibration"
+env = "MTF_HIT_VIBRATION"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "the controllers vibrate when their players hit the ball, the runtime's own vibration over the game's (input.md#hit-vibration); 0: only the game's"
+
+[[option]]
+key = "hit-vibration1"
+env = "MTF_HIT_VIBRATION1"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "player 1's controller vibrates when that player hits the ball: the runtime's own, over the game's (input.md#hit-vibration)"
+
+[[option]]
+key = "hit-vibration-strength1"
+env = "MTF_HIT_VIBRATION_STRENGTH1"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "how strong player 1's hits are on the controller, in percent"
+
+[[option]]
+key = "hit-vibration2"
+env = "MTF_HIT_VIBRATION2"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "player 2's controller vibrates when that player hits the ball: the runtime's own, over the game's (input.md#hit-vibration)"
+
+[[option]]
+key = "hit-vibration-strength2"
+env = "MTF_HIT_VIBRATION_STRENGTH2"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "how strong player 2's hits are on the controller, in percent"
+
+[[option]]
+key = "hit-vibration3"
+env = "MTF_HIT_VIBRATION3"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "player 3's controller vibrates when that player hits the ball: the runtime's own, over the game's (input.md#hit-vibration)"
+
+[[option]]
+key = "hit-vibration-strength3"
+env = "MTF_HIT_VIBRATION_STRENGTH3"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "how strong player 3's hits are on the controller, in percent"
+
+[[option]]
+key = "hit-vibration4"
+env = "MTF_HIT_VIBRATION4"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "player 4's controller vibrates when that player hits the ball: the runtime's own, over the game's (input.md#hit-vibration)"
+
+[[option]]
+key = "hit-vibration-strength4"
+env = "MTF_HIT_VIBRATION_STRENGTH4"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "how strong player 4's hits are on the controller, in percent"
+
+[[option]]
+key = "hit-vibration-charge"
+env = "MTF_HIT_VIBRATION_CHARGE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a light touch when a shot's charge is full, for the players whose hits vibrate"
+
+[[option]]
+key = "hit-triggers"
+env = "MTF_HIT_TRIGGERS"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "a DualSense's L2 or R2 gets harder while its player charges a shot with it and shakes at that hit (input.md#charging-on-the-triggers)"
+
+[[option]]
+key = "pad-speaker"
+env = "MTF_PAD_SPEAKER"
+type = "str"
+default = "game"
+help = "what a DualSense's speaker plays while HD Haptics+ is on: nothing, or the game's own hit sounds on the hitter's controller (input.md#hits-on-the-controllers-speaker)"
+
+[[option]]
+key = "pad-speaker-hits"
+env = "MTF_PAD_SPEAKER_HITS"
+type = "str"
+default = "mine"
+help = "with pad-speaker=game: each controller plays its own player's hits, or every hit"
+
+[[option]]
+key = "pad-speaker1"
+env = "MTF_PAD_SPEAKER1"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "with pad-speaker=game: player 1's controller plays the hit sounds"
+
+[[option]]
+key = "pad-speaker2"
+env = "MTF_PAD_SPEAKER2"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "with pad-speaker=game: player 2's controller plays the hit sounds"
+
+[[option]]
+key = "pad-speaker3"
+env = "MTF_PAD_SPEAKER3"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "with pad-speaker=game: player 3's controller plays the hit sounds"
+
+[[option]]
+key = "pad-speaker4"
+env = "MTF_PAD_SPEAKER4"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "with pad-speaker=game: player 4's controller plays the hit sounds"
 
 [[option]]
 key = "player1"
@@ -1942,7 +2099,7 @@ page = "graphics"
 section = "aa"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "default" }, { value = "e" }, { value = "f" }, { value = "j" }, { value = "k" }, { value = "l" }, { value = "m" }]
+choices = [{ value = "default" }, { value = "j" }, { value = "k" }, { value = "l" }, { value = "m" }]
 visible = [{ setting = "upscaler", is = ["dlss"] }, { capability = "dlss" }]
 
 # DLSS takes no sharpening (DLSS 310.9.16's nvsdk_ngx_defs.h: "Sharpness is not supported"): FSR's row only.
@@ -2332,6 +2489,30 @@ kind = "toggle"
 applies = "live"
 
 [[row]]
+setting = "hit-vibration"
+page = "controls"
+section = "vibration"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+id = "hit-vibration-players"
+page = "controls"
+section = "vibration"
+kind = "link"
+opens = "players"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "hit-vibration-charge"
+page = "controls"
+section = "vibration"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
 setting = "hd-rumble"
 page = "controls"
 section = "vibration"
@@ -2359,10 +2540,40 @@ kind = "link"
 opens = "hd-rumble"
 visible = [{ setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }]
 
+
+[[row]]
+setting = "hit-triggers"
+page = "controls"
+section = "vibration"
+kind = "toggle"
+applies = "live"
+launcher = false   # which controller it is only the running game knows
+visible = [{ capability = "hit-vibration" }, { capability = "dualsense" }]
+
+[[row]]
+setting = "pad-speaker"
+page = "controls"
+section = "vibration"
+kind = "choice"
+applies = "live"
+launcher = false   # which controller it is only the running game knows
+choices = [{ value = "off" }, { value = "game" }]
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
+
+[[row]]
+setting = "pad-speaker-hits"
+page = "controls"
+section = "vibration"
+kind = "choice"
+applies = "live"
+launcher = false
+choices = [{ value = "mine" }, { value = "all" }]
+visible = [{ setting = "pad-speaker", is = ["game"] }, { setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
+
 [[row]]
 setting = "player1"
 page = "players"
-section = ""
+section = "player1"
 kind = "choice"
 applies = "restart"
 choices = [
@@ -2375,9 +2586,39 @@ restore = false    # who plays with which controller stays when the rest goes ba
 launcher = false   # the controllers are known only to the game (plano-1 4o: the launcher's own screen)
 
 [[row]]
+setting = "hit-vibration1"
+page = "players"
+section = "player1"
+kind = "toggle"
+applies = "live"
+launcher = false   # beside the player's controller, on a page the launcher does not have
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "hit-vibration-strength1"
+page = "players"
+section = "player1"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { setting = "hit-vibration1", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "pad-speaker1"
+page = "players"
+section = "player1"
+kind = "toggle"
+applies = "live"
+launcher = false
+visible = [{ setting = "pad-speaker", is = ["game"] }, { setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
+
+[[row]]
 setting = "player2"
 page = "players"
-section = ""
+section = "player2"
 kind = "choice"
 applies = "restart"
 choices = [
@@ -2388,11 +2629,41 @@ choices = [
 list = "controllers"
 restore = false
 launcher = false
+
+[[row]]
+setting = "hit-vibration2"
+page = "players"
+section = "player2"
+kind = "toggle"
+applies = "live"
+launcher = false   # beside the player's controller, on a page the launcher does not have
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "hit-vibration-strength2"
+page = "players"
+section = "player2"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { setting = "hit-vibration2", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "pad-speaker2"
+page = "players"
+section = "player2"
+kind = "toggle"
+applies = "live"
+launcher = false
+visible = [{ setting = "pad-speaker", is = ["game"] }, { setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
 
 [[row]]
 setting = "player3"
 page = "players"
-section = ""
+section = "player3"
 kind = "choice"
 applies = "restart"
 choices = [
@@ -2405,9 +2676,39 @@ restore = false
 launcher = false
 
 [[row]]
+setting = "hit-vibration3"
+page = "players"
+section = "player3"
+kind = "toggle"
+applies = "live"
+launcher = false   # beside the player's controller, on a page the launcher does not have
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "hit-vibration-strength3"
+page = "players"
+section = "player3"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { setting = "hit-vibration3", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "pad-speaker3"
+page = "players"
+section = "player3"
+kind = "toggle"
+applies = "live"
+launcher = false
+visible = [{ setting = "pad-speaker", is = ["game"] }, { setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
+
+[[row]]
 setting = "player4"
 page = "players"
-section = ""
+section = "player4"
 kind = "choice"
 applies = "restart"
 choices = [
@@ -2418,6 +2719,36 @@ choices = [
 list = "controllers"
 restore = false
 launcher = false
+
+[[row]]
+setting = "hit-vibration4"
+page = "players"
+section = "player4"
+kind = "toggle"
+applies = "live"
+launcher = false   # beside the player's controller, on a page the launcher does not have
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "hit-vibration-strength4"
+page = "players"
+section = "player4"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hit-vibration", is = ["1"] }, { setting = "hit-vibration4", is = ["1"] }, { capability = "hit-vibration" }]
+
+[[row]]
+setting = "pad-speaker4"
+page = "players"
+section = "player4"
+kind = "toggle"
+applies = "live"
+launcher = false
+visible = [{ setting = "pad-speaker", is = ["game"] }, { setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }, { capability = "hit-vibration" }, { capability = "dualsense" }]
 
 # The console's system languages a player can pick on a console (zh-CN and zh-TW, the older Chinese codes, are not
 # offered there; the command line still takes them). Each is named in its own language.

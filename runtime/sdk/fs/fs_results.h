@@ -7,6 +7,7 @@
 #define R_FS_PATH_ALREADY_EXISTS R_FS(2)
 #define R_FS_TARGET_LOCKED R_FS(7)
 #define R_FS_DIRECTORY_NOT_EMPTY R_FS(8)
+#define R_FS_USABLE_SPACE_NOT_ENOUGH R_FS(30)   // nn::fs hands it back; past 1000 it would end the game (IsAbortNeeded)
 #define R_FS_TARGET_NOT_FOUND R_FS(1002)
 #define R_FS_OUT_OF_RANGE R_FS(3005)
 #define R_FS_TOO_LONG_PATH R_FS(6003)

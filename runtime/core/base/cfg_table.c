@@ -42,31 +42,31 @@ static const CfgOption OPTIONS[] = {
     {"menu-language", "MTF_MENU_LANGUAGE", CFG_STR, "auto", 0, 0,
      "the settings menu's language: auto (the console language's, else English) or a language code "
         "the menu lists (en, pt-BR, ja, zh-Hant...)",
-     65, 0, NULL},
+     71, 0, NULL},
     {"menu-size", "MTF_MENU_SIZE", CFG_STR, "medium", 0, 0,
      "the settings menu's size on the screen: small, medium or large",
-     66, 0, NULL},
+     72, 0, NULL},
     {"perf-monitor", "MTF_PERF_MONITOR", CFG_STR, "off", 0, 0,
      "the performance monitor over the game, Longshot's FPS counter's levels (F10 cycles them): off, "
         "fps, frametime, graph, breakdown or dev (perf-monitor.md)",
-     67, 0, NULL},
+     73, 0, NULL},
     {"perf-position", "MTF_PERF_POSITION", CFG_STR, "top-right", 0, 0,
      "the performance monitor's corner of the window: top-right, top-left, bottom-right or bottom-left",
-     68, 0, NULL},
+     74, 0, NULL},
     {"language", "MTF_LANGUAGE", CFG_STR, "auto", 0, 0,
      "the console's system language: a LanguageCode (en-US, pt-BR, ja...) or auto, the computer's "
         "(services.md)",
-     62, 0, NULL},
+     68, 0, NULL},
     {"trace-svc", "MTF_TRACE_SVC", CFG_BOOL, "0", 0, 1,
      "log every SVC with its arguments and result",
      -1, 0, NULL},
     {"frame-link", "MTF_FRAME_LINK", CFG_BOOL, "0", 0, 1,
      "trace controller reads, game steps, render jobs and flips (frame-pipeline.md#frame-link)",
-     89, 0, NULL},
+     95, 0, NULL},
     {"wait-stats", "MTF_WAIT_STATS", CFG_BOOL, "0", 0, 1,
      "measure kernel sleeps, mutex hand-over latency and kernel-lock contention "
         "(threads.md#wait-counters)",
-     90, 0, NULL},
+     96, 0, NULL},
     {"trace-ipc", "MTF_TRACE_IPC", CFG_BOOL, "0", 0, 1,
      "log every IPC request, RomFS reads with their offset and size (the first of each service and "
         "command is always logged; tools/survey/cra.py reads names the files read)",
@@ -92,7 +92,7 @@ static const CfgOption OPTIONS[] = {
      -1, 0, NULL},
     {"ipc-yield", "MTF_IPC_YIELD", CFG_BOOL, "1", 0, 1,
      "a guest thread waiting for a system service gives its core up, as on the console (threads.md)",
-     84, 0, NULL},
+     90, 0, NULL},
     {"thread-start-wait", "MTF_THREAD_START_WAIT", CFG_INT, "1000", 0, 60000,
      "ms svcStartThread waits at most for the new thread's host thread to reach the scheduler (to "
         "hold a core or wait for one), as the console's StartThread returns with the thread on it; past "
@@ -135,7 +135,7 @@ static const CfgOption OPTIONS[] = {
     {"hid-batch", "MTF_HID_BATCH", CFG_BOOL, "1", 0, 1,
      "hid writes a sampling round into the game's read-only shared memory as one run (0: each write "
         "changes the pages' protection twice, as before; input.md)",
-     83, 0, NULL},
+     89, 0, NULL},
     {"gpu", "MTF_GPU", CFG_STR, "null", 0, 0,
      "the graphics back end: null (no GPU; gfx-backend.md) or vulkan (vk-backend.md; "
         "docs/user/graphics.md)",
@@ -150,7 +150,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-mem-trim", "MTF_VK_MEM_TRIM", CFG_BOOL, "1", 0, 1,
      "give Vulkan memory back during a run: empty 64 MiB blocks and upload arena chunks idle for 10 s "
         "(0: kept until the end of the run; vk-memory.md)",
-     78, 0, NULL},
+     84, 0, NULL},
     {"tex-release", "MTF_TEX_RELEASE", CFG_BOOL, "1", 0, 1,
      "when the game finalizes a memory pool, the back end gives back the images of the textures in it "
         "and its GPU address range is used again (0: kept until the end of the run, as before "
@@ -165,7 +165,7 @@ static const CfgOption OPTIONS[] = {
      -1, 0, NULL},
     {"console-mode", "MTF_CONSOLE_MODE", CFG_STR, "docked", 0, 0,
      "the console profile reported to the game: docked (boost) or handheld (normal)",
-     63, 0, NULL},
+     69, 0, NULL},
     {"aspect-ratio", "MTF_ASPECT_RATIO", CFG_STR, "game", 0, 0,
      "the picture's shape: game (16:9), auto (the monitor's, when wider), 21x9 (3440x1440) or 32x9",
      15, 0, NULL},
@@ -271,7 +271,7 @@ static const CfgOption OPTIONS[] = {
         "follow (each present moves its slot at most 0.25 ms toward the present plus what a picture "
         "needs, the back end's recent present-to-GPU-done 95th percentile plus 2 ms, 2 to 8 ms; a late "
         "frame is shown that long after its present and becomes the phase) (frame-pipeline.md#pacing)",
-     70, 0, NULL},
+     76, 0, NULL},
     {"nvn-share", "MTF_NVN_SHARE", CFG_INT, "1", 0, 2,
      "finished command recordings are handed over and lent to the back end instead of copied (0: "
         "copied, as before; 2: also compared with a copy when they are read and let go) "
@@ -293,7 +293,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-temporal-facts", "MTF_VK_TEMPORAL_FACTS", CFG_INT, "0", 0, 1000000,
      "first frame of the Vulkan temporal census in the run log folder (0: off, "
         "vk-backend.md#temporal-census)",
-     88, 0, NULL},
+     94, 0, NULL},
     {"vk-temporal-frames", "MTF_VK_TEMPORAL_FRAMES", CFG_INT, "600", 1, 100000,
      "with --vk-temporal-facts: how many frames the census records from the first one before it "
         "closes its file (vk-backend.md#temporal-census)",
@@ -314,7 +314,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-serial", "MTF_VK_SERIAL", CFG_BOOL, "0", 0, 1,
      "debugging a lost GPU: each GPU job is waited for after its submission, and one the GPU fails is "
         "named with the programs it drew with (vk-backend.md#a-lost-gpu); slow",
-     87, 0, NULL},
+     93, 0, NULL},
     {"vk-trace-pixel", "MTF_VK_TRACE_PIXEL", CFG_STR, "", 0, 0,
      "debugging, with --vk-trace: \"x,y[,key]\", x and y fractions (0..1) of each render target; that "
         "pixel's colour (target 0) and depth are logged after every draw of the traced frame, and the "
@@ -337,7 +337,7 @@ static const CfgOption OPTIONS[] = {
      "FSR's sharpening in percent (0: none); DLSS takes no sharpening in its SDK",
      21, 0, NULL},
     {"dlss-model", "MTF_DLSS_MODEL", CFG_STR, "default", 0, 0,
-     "the DLSS model: default (the driver's choice for each quality), e, f, j, k, l or m",
+     "the DLSS model: default (the driver's choice for each quality), j, k, l or m",
      20, 0, NULL},
     {"dlss5", "MTF_DLSS5", CFG_BOOL, "0", 0, 1,
      "DLSS 5, NVIDIA's neural rendering model over the upscaler's picture: needs the player's "
@@ -356,7 +356,7 @@ static const CfgOption OPTIONS[] = {
      "how far the picture moves toward the DLSS 5 model's, in percent (0: the upscaler's, 100: the "
         "model's)",
      27, 0, NULL},
-    {"dlss5-colour", "MTF_DLSS5_COLOUR", CFG_INT, "100", 0, 200,
+    {"dlss5-colour", "MTF_DLSS5_COLOUR", CFG_INT, "0", 0, 200,
      "the DLSS 5 model's colours, in percent (0: the game's own in the model's light)",
      28, 0, NULL},
     {"dlss5-intensity", "MTF_DLSS5_INTENSITY", CFG_INT, "100", 0, 200,
@@ -376,10 +376,10 @@ static const CfgOption OPTIONS[] = {
      35, 0, NULL},
     {"vk-neural-check", "MTF_VK_NEURAL_CHECK", CFG_STR, "off", 0, 0,
      "development: off, identity (DLSS 5's own passes around a copy of the model's input: the picture "
-        "must not change) or flat (around one grey), without NVIDIA's file; input, answer, motion, edit "
-        "or stripes (what the model is given, gives back, the motion it gets, its change from grey, and "
-        "its input and answer in turns of 32 lines, which must line up) "
-        "(neural-rendering.md#checking-it-without-the-model)",
+        "must not change) or flat (around one grey), without NVIDIA's file; input, answer, motion, edit, "
+        "stripes or compare (what the model is given, gives back, the motion it gets, its change from "
+        "grey, its input and answer in turns of 32 lines, which must line up, and the picture without "
+        "and with it in the same turns) (neural-rendering.md#checking-it-without-the-model)",
      -1, 0, NULL},
     {"vk-xess-path", "MTF_VK_XESS_PATH", CFG_STR, "auto", 0, 0,
      "absolute directory containing Intel's libxess.dll Vulkan runtime",
@@ -446,11 +446,11 @@ static const CfgOption OPTIONS[] = {
         "just before that job runs, so its draws read GPU memory instead of the game's memory over the "
         "bus (vk-mirror-sync use or lazy; 0: made after that job, which reads the pool in place, as "
         "before; vk-memory.md#mirror-early)",
-     75, 0, NULL},
+     81, 0, NULL},
     {"vk-mirror-ahead", "MTF_VK_MIRROR_AHEAD", CFG_BOOL, "0", 0, 1,
      "fill pool mirrors a little at each present before a draw needs them (vk-mirror-sync use or "
         "lazy, vk-memory.md#mirror-ahead)",
-     76, 0, NULL},
+     82, 0, NULL},
     {"vk-frame-overlap", "MTF_VK_FRAME_OVERLAP", CFG_BOOL, "1", 0, 1,
      "let the game start its next picture while the GPU draws this one, once this one no longer uses "
         "the game's memory (0: wait for the GPU each time, vk-backend.md#frame-overlap)",
@@ -462,21 +462,21 @@ static const CfgOption OPTIONS[] = {
     {"vk-pool-run-break", "MTF_VK_POOL_RUN_BREAK", CFG_BOOL, "1", 0, 1,
      "reserve guest memory as adjacent 16 MiB host reservations on Windows to shorten GPU pool "
         "imports (memory.md#bounded-reservations)",
-     77, 0, NULL},
+     83, 0, NULL},
     {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "1", 0, 3,
      "pool import policy: 0 on creation, 1 defer GPU-only pools (default), 2 import CPU-visible pools "
         "on a helper, 3 stage CPU reads into early mirrors and import only for direct access where "
         "possible (vk-memory.md#staging-mirrors)",
-     74, 1, NULL},
+     80, 1, NULL},
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the "
         "console (0: undefined, as before 2026-12-08; vk-pipelines.md#module-variants)",
-     72, 0, NULL},
+     78, 0, NULL},
     {"vk-viewport-fix", "MTF_VK_VIEWPORT_FIX", CFG_BOOL, "1", 0, 1,
      "a viewport past the device's limits drawn by the program that fans out by its viewport mask "
         "keeps the game's projection (0: kept inside the limits, the projection changes, as before "
         "2026-12-08; vk-caps.md#viewport-limits)",
-     73, 0, NULL},
+     79, 0, NULL},
     {"vk-viewport-max", "MTF_VK_VIEWPORT_MAX", CFG_INT, "0", 0, 32768,
      "debugging: the viewport limit taken as this many pixels when the device's is larger, as on "
         "devices with 16,384 (0: the device's; vk-caps.md#viewport-limits)",
@@ -484,7 +484,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-indirect-draws", "MTF_VK_INDIRECT_DRAWS", CFG_BOOL, "1", 0, 1,
      "indirect draws (the stadium's tessellated grass) drawn with the GPU's own arguments (0: not "
         "drawn, as before 2026-12-08; vk-backend.md#indirect-draws)",
-     71, 0, NULL},
+     77, 0, NULL},
     {"vk-cache-dir", "MTF_VK_CACHE_DIR", CFG_STR, "@build/cache", 0, 0,
      "folder of the Vulkan pipeline cache",
      -1, 0, "{data}/game/shaders/cache"},
@@ -497,12 +497,12 @@ static const CfgOption OPTIONS[] = {
      "prepare known graphics and compute pipelines before starting the game or a replay, including "
         "scene motion variants for temporal upscalers (0: no list read or written, each pipeline made at "
         "its first use, vk-pipelines.md#made-ahead)",
-     80, 0, NULL},
+     86, 0, NULL},
     {"vk-prewarm-shipped", "MTF_VK_PREWARM_SHIPPED", CFG_BOOL, "1", 0, 1,
      "with --vk-prewarm 1, also make ahead the pipelines of the list shipped with the game "
         "(--vk-pipeline-states), which other PCs made, so a first start and a court never played here "
         "find them made (0: this PC's list only, as before 2026-12-11; vk-pipelines.md#the-shipped-list)",
-     81, 0, NULL},
+     87, 0, NULL},
     {"vk-pipeline-states", "MTF_VK_PIPELINE_STATES", CFG_STR, "@assets/pipeline-states/pipeline-states.txt", 0, 0,
      "the shipped pipeline list read with --vk-prewarm-shipped 1; at its default, pipeline-states.txt "
         "beside the program when the checkout's file is missing (an installation; "
@@ -511,7 +511,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-shader-preload", "MTF_VK_SHADER_PRELOAD", CFG_BOOL, "1", 0, 1,
      "read the translated shader packs, small ones whole before the game starts and the big one a "
         "shader at a time (0: read only loose files as needed, vk-shaders.md#loaded-at-the-start)",
-     82, 0, NULL},
+     88, 0, NULL},
     {"vk-shader-disk-order", "MTF_VK_SHADER_DISK_ORDER", CFG_STR, "auto", 0, 0,
      "read the shaders a start needs from the big pack in the file's order first: auto (when the pack "
         "is on a hard disk), on or off (vk-shaders.md#on-a-hard-disk)",
@@ -532,7 +532,7 @@ static const CfgOption OPTIONS[] = {
      "prepare compressed textures when the game registers them: helper threads decode the ASTC ones, "
         "the replay thread makes their images a little at each submission, before their first draw (the "
         "default since 2026-12-11; 0: at their first draw, as before; vk-formats.md#prepared-ahead)",
-     79, 0, NULL},
+     85, 0, NULL},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits "
         "it",
@@ -603,26 +603,84 @@ static const CfgOption OPTIONS[] = {
         "(docs/user/controllers.md#other-gamepads)",
      -1, 0, NULL},
     {"hd-rumble", "MTF_HD_RUMBLE", CFG_BOOL, "1", 0, 1,
-     "HD rumble through RenHDrum on one controller that takes it "
+     "HD rumble through RenHDrum on every player's controller that takes it "
         "(docs/user/controllers.md#vibration); 0: plain rumble",
-     59, 0, NULL},
+     62, 0, NULL},
     {"rumble-strength", "MTF_RUMBLE_STRENGTH", CFG_INT, "130", 0, 300,
      "the plain rumble motors' strength in percent, on every controller HD rumble is not playing "
         "(input.md#plain-rumble); 0: still",
-     60, 0, NULL},
+     63, 0, NULL},
+    {"hit-vibration", "MTF_HIT_VIBRATION", CFG_BOOL, "1", 0, 1,
+     "the controllers vibrate when their players hit the ball, the runtime's own vibration over the "
+        "game's (input.md#hit-vibration); 0: only the game's",
+     59, 0, NULL},
+    {"hit-vibration1", "MTF_HIT_VIBRATION1", CFG_BOOL, "1", 0, 1,
+     "player 1's controller vibrates when that player hits the ball: the runtime's own, over the "
+        "game's (input.md#hit-vibration)",
+     98, 0, NULL},
+    {"hit-vibration-strength1", "MTF_HIT_VIBRATION_STRENGTH1", CFG_INT, "100", 0, 200,
+     "how strong player 1's hits are on the controller, in percent",
+     99, 0, NULL},
+    {"hit-vibration2", "MTF_HIT_VIBRATION2", CFG_BOOL, "1", 0, 1,
+     "player 2's controller vibrates when that player hits the ball: the runtime's own, over the "
+        "game's (input.md#hit-vibration)",
+     102, 0, NULL},
+    {"hit-vibration-strength2", "MTF_HIT_VIBRATION_STRENGTH2", CFG_INT, "100", 0, 200,
+     "how strong player 2's hits are on the controller, in percent",
+     103, 0, NULL},
+    {"hit-vibration3", "MTF_HIT_VIBRATION3", CFG_BOOL, "1", 0, 1,
+     "player 3's controller vibrates when that player hits the ball: the runtime's own, over the "
+        "game's (input.md#hit-vibration)",
+     106, 0, NULL},
+    {"hit-vibration-strength3", "MTF_HIT_VIBRATION_STRENGTH3", CFG_INT, "100", 0, 200,
+     "how strong player 3's hits are on the controller, in percent",
+     107, 0, NULL},
+    {"hit-vibration4", "MTF_HIT_VIBRATION4", CFG_BOOL, "1", 0, 1,
+     "player 4's controller vibrates when that player hits the ball: the runtime's own, over the "
+        "game's (input.md#hit-vibration)",
+     110, 0, NULL},
+    {"hit-vibration-strength4", "MTF_HIT_VIBRATION_STRENGTH4", CFG_INT, "100", 0, 200,
+     "how strong player 4's hits are on the controller, in percent",
+     111, 0, NULL},
+    {"hit-vibration-charge", "MTF_HIT_VIBRATION_CHARGE", CFG_BOOL, "1", 0, 1,
+     "a light touch when a shot's charge is full, for the players whose hits vibrate",
+     61, 0, NULL},
+    {"hit-triggers", "MTF_HIT_TRIGGERS", CFG_BOOL, "0", 0, 1,
+     "a DualSense's L2 or R2 gets harder while its player charges a shot with it and shakes at that "
+        "hit (input.md#charging-on-the-triggers)",
+     65, 0, NULL},
+    {"pad-speaker", "MTF_PAD_SPEAKER", CFG_STR, "game", 0, 0,
+     "what a DualSense's speaker plays while HD Haptics+ is on: nothing, or the game's own hit sounds "
+        "on the hitter's controller (input.md#hits-on-the-controllers-speaker)",
+     66, 0, NULL},
+    {"pad-speaker-hits", "MTF_PAD_SPEAKER_HITS", CFG_STR, "mine", 0, 0,
+     "with pad-speaker=game: each controller plays its own player's hits, or every hit",
+     67, 0, NULL},
+    {"pad-speaker1", "MTF_PAD_SPEAKER1", CFG_BOOL, "1", 0, 1,
+     "with pad-speaker=game: player 1's controller plays the hit sounds",
+     100, 0, NULL},
+    {"pad-speaker2", "MTF_PAD_SPEAKER2", CFG_BOOL, "1", 0, 1,
+     "with pad-speaker=game: player 2's controller plays the hit sounds",
+     104, 0, NULL},
+    {"pad-speaker3", "MTF_PAD_SPEAKER3", CFG_BOOL, "1", 0, 1,
+     "with pad-speaker=game: player 3's controller plays the hit sounds",
+     108, 0, NULL},
+    {"pad-speaker4", "MTF_PAD_SPEAKER4", CFG_BOOL, "1", 0, 1,
+     "with pad-speaker=game: player 4's controller plays the hit sounds",
+     112, 0, NULL},
     {"player1", "MTF_PLAYER1", CFG_STR, "auto", 0, 0,
      "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, "
         "or an identity --list-controllers prints (docs/user/controllers.md#choosing-who-plays)",
-     91, 0, NULL},
+     97, 0, NULL},
     {"player2", "MTF_PLAYER2", CFG_STR, "auto", 0, 0,
      "player 2's controller, as player1",
-     92, 0, NULL},
+     101, 0, NULL},
     {"player3", "MTF_PLAYER3", CFG_STR, "auto", 0, 0,
      "player 3's controller, as player1",
-     93, 0, NULL},
+     105, 0, NULL},
     {"player4", "MTF_PLAYER4", CFG_STR, "auto", 0, 0,
      "player 4's controller, as player1",
-     94, 0, NULL},
+     109, 0, NULL},
     {"tv-lines", "MTF_TV_LINES", CFG_INT, "1440", 720, 2160,
      "the docked console's TV output: 720, 1080, 1440 or 2160 lines (vi.md; what "
         "QueryDisplayBufferMaxResolution says)",
@@ -692,11 +750,11 @@ static const CfgOption OPTIONS[] = {
      -1, 0, "{data}/game/shaders/dump"},
     {"mutex-spin", "MTF_MUTEX_SPIN", CFG_INT, "0", 0, 200,
      "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)",
-     85, 0, NULL},
+     91, 0, NULL},
     {"mutex-spin-handoff", "MTF_MUTEX_SPIN_HANDOFF", CFG_BOOL, "0", 0, 1,
      "allow polling even while a sleeping mutex owner resumes, within mutex-spin "
         "(threads.md#mutex-spin)",
-     86, 0, NULL},
+     92, 0, NULL},
     {"sleep-timer", "MTF_SLEEP_TIMER", CFG_BOOL, "1", 0, 1,
      "the game's SleepThread on the thread's own high-resolution timer (0: a condition wait, which "
         "Windows rounds up to whole milliseconds and to its timer resolution) (threads.md#sleepthread)",
@@ -878,8 +936,6 @@ static const CfgRule RULES_upscale_quality[] = {
 
 static const CfgChoice CHOICES_dlss_model[] = {
     {"default", "setting.dlss-model.choice.default", "setting.dlss-model.choice.default.help", 0},
-    {"e", "setting.dlss-model.choice.e", "setting.dlss-model.choice.e.help", 0},
-    {"f", "setting.dlss-model.choice.f", "setting.dlss-model.choice.f.help", 0},
     {"j", "setting.dlss-model.choice.j", "setting.dlss-model.choice.j.help", 0},
     {"k", "setting.dlss-model.choice.k", "setting.dlss-model.choice.k.help", 0},
     {"l", "setting.dlss-model.choice.l", "setting.dlss-model.choice.l.help", 0},
@@ -1044,23 +1100,23 @@ static const CfgChoice CHOICES_only_ball_sounds[] = {
 };
 static const char *const VALUES_volume_music_0[] = {"0"};
 static const CfgRule RULES_volume_music[] = {
-    {CFG_RULE_SETTING, 162 /* only-ball-sounds */, VALUES_volume_music_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 179 /* only-ball-sounds */, VALUES_volume_music_0, 1, 0, 0},
 };
 static const char *const VALUES_volume_effects_0[] = {"0"};
 static const CfgRule RULES_volume_effects[] = {
-    {CFG_RULE_SETTING, 162 /* only-ball-sounds */, VALUES_volume_effects_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 179 /* only-ball-sounds */, VALUES_volume_effects_0, 1, 0, 0},
 };
 static const char *const VALUES_volume_voices_0[] = {"0"};
 static const CfgRule RULES_volume_voices[] = {
-    {CFG_RULE_SETTING, 162 /* only-ball-sounds */, VALUES_volume_voices_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 179 /* only-ball-sounds */, VALUES_volume_voices_0, 1, 0, 0},
 };
 static const char *const VALUES_volume_umpire_0[] = {"0"};
 static const CfgRule RULES_volume_umpire[] = {
-    {CFG_RULE_SETTING, 162 /* only-ball-sounds */, VALUES_volume_umpire_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 179 /* only-ball-sounds */, VALUES_volume_umpire_0, 1, 0, 0},
 };
 static const char *const VALUES_volume_crowd_0[] = {"0"};
 static const CfgRule RULES_volume_crowd[] = {
-    {CFG_RULE_SETTING, 162 /* only-ball-sounds */, VALUES_volume_crowd_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 179 /* only-ball-sounds */, VALUES_volume_crowd_0, 1, 0, 0},
 };
 
 static const CfgChoice CHOICES_audio_output[] = {
@@ -1132,6 +1188,35 @@ static const CfgChoice CHOICES_vibration[] = {
     {"0", "value.off", NULL, 0},
 };
 
+static const CfgChoice CHOICES_hit_vibration[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration_0[] = {"1"};
+static const CfgRule RULES_hit_vibration[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_0, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+static const char *const VALUES_hit_vibration_players_0[] = {"1"};
+static const char *const VALUES_hit_vibration_players_1[] = {"1"};
+static const CfgRule RULES_hit_vibration_players[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_players_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_players_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
+static const CfgChoice CHOICES_hit_vibration_charge[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration_charge_0[] = {"1"};
+static const char *const VALUES_hit_vibration_charge_1[] = {"1"};
+static const CfgRule RULES_hit_vibration_charge[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_charge_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_charge_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
 static const CfgChoice CHOICES_hd_rumble[] = {
     {"1", "value.on", NULL, 0},
     {"0", "value.off", NULL, 0},
@@ -1151,6 +1236,45 @@ static const CfgRule RULES_hd_rumble_settings[] = {
     {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hd_rumble_settings_0, 1, 0, 0},
     {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_hd_rumble_settings_1, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+};
+
+static const CfgChoice CHOICES_hit_triggers[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const CfgRule RULES_hit_triggers[] = {
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
+};
+
+static const CfgChoice CHOICES_pad_speaker[] = {
+    {"off", "setting.pad-speaker.choice.off", "setting.pad-speaker.choice.off.help", 0},
+    {"game", "setting.pad-speaker.choice.game", "setting.pad-speaker.choice.game.help", 0},
+};
+static const char *const VALUES_pad_speaker_0[] = {"1"};
+static const char *const VALUES_pad_speaker_1[] = {"1"};
+static const CfgRule RULES_pad_speaker[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
+};
+
+static const CfgChoice CHOICES_pad_speaker_hits[] = {
+    {"mine", "setting.pad-speaker-hits.choice.mine", "setting.pad-speaker-hits.choice.mine.help", 0},
+    {"all", "setting.pad-speaker-hits.choice.all", "setting.pad-speaker-hits.choice.all.help", 0},
+};
+static const char *const VALUES_pad_speaker_hits_0[] = {"game"};
+static const char *const VALUES_pad_speaker_hits_1[] = {"1"};
+static const char *const VALUES_pad_speaker_hits_2[] = {"1"};
+static const CfgRule RULES_pad_speaker_hits[] = {
+    {CFG_RULE_SETTING, 165 /* pad-speaker */, VALUES_pad_speaker_hits_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker_hits_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker_hits_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
 };
 
 static const CfgChoice CHOICES_language[] = {
@@ -1309,7 +1433,7 @@ static const CfgChoice CHOICES_mutex_spin_handoff[] = {
 };
 static const char *const VALUES_mutex_spin_handoff_0[] = {"0"};
 static const CfgRule RULES_mutex_spin_handoff[] = {
-    {CFG_RULE_SETTING, 178 /* mutex-spin */, VALUES_mutex_spin_handoff_0, 1, 1, 0},
+    {CFG_RULE_SETTING, 195 /* mutex-spin */, VALUES_mutex_spin_handoff_0, 1, 1, 0},
 };
 
 static const CfgChoice CHOICES_vk_serial[] = {
@@ -1333,10 +1457,84 @@ static const CfgChoice CHOICES_player1[] = {
     {"none", "player.choice.none", "player.choice.none.help", 0},
 };
 
+static const CfgChoice CHOICES_hit_vibration1[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration1_0[] = {"1"};
+static const char *const VALUES_hit_vibration1_1[] = {"1"};
+static const CfgRule RULES_hit_vibration1[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration1_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration1_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+static const char *const VALUES_hit_vibration_strength1_0[] = {"1"};
+static const char *const VALUES_hit_vibration_strength1_1[] = {"1"};
+static const char *const VALUES_hit_vibration_strength1_2[] = {"1"};
+static const CfgRule RULES_hit_vibration_strength1[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_strength1_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_strength1_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 155 /* hit-vibration1 */, VALUES_hit_vibration_strength1_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
+static const CfgChoice CHOICES_pad_speaker1[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_pad_speaker1_0[] = {"game"};
+static const char *const VALUES_pad_speaker1_1[] = {"1"};
+static const char *const VALUES_pad_speaker1_2[] = {"1"};
+static const CfgRule RULES_pad_speaker1[] = {
+    {CFG_RULE_SETTING, 165 /* pad-speaker */, VALUES_pad_speaker1_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker1_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker1_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
+};
+
 static const CfgChoice CHOICES_player2[] = {
     {"auto", "player.choice.auto", "player.choice.auto.help", 0},
     {"keyboard", "player.choice.keyboard", "player.choice.keyboard.help", 0},
     {"none", "player.choice.none", "player.choice.none.help", 0},
+};
+
+static const CfgChoice CHOICES_hit_vibration2[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration2_0[] = {"1"};
+static const char *const VALUES_hit_vibration2_1[] = {"1"};
+static const CfgRule RULES_hit_vibration2[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration2_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration2_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+static const char *const VALUES_hit_vibration_strength2_0[] = {"1"};
+static const char *const VALUES_hit_vibration_strength2_1[] = {"1"};
+static const char *const VALUES_hit_vibration_strength2_2[] = {"1"};
+static const CfgRule RULES_hit_vibration_strength2[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_strength2_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_strength2_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 157 /* hit-vibration2 */, VALUES_hit_vibration_strength2_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
+static const CfgChoice CHOICES_pad_speaker2[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_pad_speaker2_0[] = {"game"};
+static const char *const VALUES_pad_speaker2_1[] = {"1"};
+static const char *const VALUES_pad_speaker2_2[] = {"1"};
+static const CfgRule RULES_pad_speaker2[] = {
+    {CFG_RULE_SETTING, 165 /* pad-speaker */, VALUES_pad_speaker2_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker2_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker2_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
 };
 
 static const CfgChoice CHOICES_player3[] = {
@@ -1345,10 +1543,84 @@ static const CfgChoice CHOICES_player3[] = {
     {"none", "player.choice.none", "player.choice.none.help", 0},
 };
 
+static const CfgChoice CHOICES_hit_vibration3[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration3_0[] = {"1"};
+static const char *const VALUES_hit_vibration3_1[] = {"1"};
+static const CfgRule RULES_hit_vibration3[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration3_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration3_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+static const char *const VALUES_hit_vibration_strength3_0[] = {"1"};
+static const char *const VALUES_hit_vibration_strength3_1[] = {"1"};
+static const char *const VALUES_hit_vibration_strength3_2[] = {"1"};
+static const CfgRule RULES_hit_vibration_strength3[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_strength3_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_strength3_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 159 /* hit-vibration3 */, VALUES_hit_vibration_strength3_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
+static const CfgChoice CHOICES_pad_speaker3[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_pad_speaker3_0[] = {"game"};
+static const char *const VALUES_pad_speaker3_1[] = {"1"};
+static const char *const VALUES_pad_speaker3_2[] = {"1"};
+static const CfgRule RULES_pad_speaker3[] = {
+    {CFG_RULE_SETTING, 165 /* pad-speaker */, VALUES_pad_speaker3_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker3_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker3_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
+};
+
 static const CfgChoice CHOICES_player4[] = {
     {"auto", "player.choice.auto", "player.choice.auto.help", 0},
     {"keyboard", "player.choice.keyboard", "player.choice.keyboard.help", 0},
     {"none", "player.choice.none", "player.choice.none.help", 0},
+};
+
+static const CfgChoice CHOICES_hit_vibration4[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_hit_vibration4_0[] = {"1"};
+static const char *const VALUES_hit_vibration4_1[] = {"1"};
+static const CfgRule RULES_hit_vibration4[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration4_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration4_1, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+static const char *const VALUES_hit_vibration_strength4_0[] = {"1"};
+static const char *const VALUES_hit_vibration_strength4_1[] = {"1"};
+static const char *const VALUES_hit_vibration_strength4_2[] = {"1"};
+static const CfgRule RULES_hit_vibration_strength4[] = {
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_hit_vibration_strength4_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 154 /* hit-vibration */, VALUES_hit_vibration_strength4_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 161 /* hit-vibration4 */, VALUES_hit_vibration_strength4_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+};
+
+static const CfgChoice CHOICES_pad_speaker4[] = {
+    {"1", "value.on", NULL, 0},
+    {"0", "value.off", NULL, 0},
+};
+static const char *const VALUES_pad_speaker4_0[] = {"game"};
+static const char *const VALUES_pad_speaker4_1[] = {"1"};
+static const char *const VALUES_pad_speaker4_2[] = {"1"};
+static const CfgRule RULES_pad_speaker4[] = {
+    {CFG_RULE_SETTING, 165 /* pad-speaker */, VALUES_pad_speaker4_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 143 /* vibration */, VALUES_pad_speaker4_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 152 /* hd-rumble */, VALUES_pad_speaker4_2, 1, 0, 0},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HIT_VIBRATION},
+    {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DUALSENSE},
 };
 
 static const CfgRow ROWS[] = {
@@ -1451,7 +1723,7 @@ static const CfgRow ROWS[] = {
      .label = "setting.upscale-quality.label", .help = "setting.upscale-quality.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
     {.id = "dlss-model", .option = 85 /* dlss-model */, .page = 1, .section = 6, .order = 2, .kind = CFG_KIND_CHOICE,
-     .applies = CFG_APPLIES_RESTART, .choices = CHOICES_dlss_model, .nchoices = 7, .list = -1, .lo = 0, .hi = 0,
+     .applies = CFG_APPLIES_RESTART, .choices = CHOICES_dlss_model, .nchoices = 5, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_dlss_model, .nrules = 2,
      .label = "setting.dlss-model.label", .help = "setting.dlss-model.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT},
@@ -1540,51 +1812,51 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_gtao, .nchoices = 2, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.gtao.label",
      .help = "setting.gtao.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "volume", .option = 161 /* volume */, .page = 2, .section = 9, .order = 0, .kind = CFG_KIND_SLIDER,
+    {.id = "volume", .option = 178 /* volume */, .page = 2, .section = 9, .order = 0, .kind = CFG_KIND_SLIDER,
      .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 100, .step = 5,
      .unit = "unit.percent", .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.volume.label",
      .help = "setting.volume.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
-    {.id = "background-mute", .option = 169 /* background-mute */, .page = 2, .section = 9, .order = 1,
+    {.id = "background-mute", .option = 186 /* background-mute */, .page = 2, .section = 9, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_background_mute, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.background-mute.label", .help = "setting.background-mute.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "only-ball-sounds", .option = 162 /* only-ball-sounds */, .page = 2, .section = 10, .order = 0,
+    {.id = "only-ball-sounds", .option = 179 /* only-ball-sounds */, .page = 2, .section = 10, .order = 0,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_only_ball_sounds, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.only-ball-sounds.label", .help = "setting.only-ball-sounds.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "volume-music", .option = 163 /* volume-music */, .page = 2, .section = 10, .order = 1,
+    {.id = "volume-music", .option = 180 /* volume-music */, .page = 2, .section = 10, .order = 1,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = RULES_volume_music, .nrules = 1,
      .label = "setting.volume-music.label", .help = "setting.volume-music.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "volume-ball", .option = 164 /* volume-ball */, .page = 2, .section = 10, .order = 2,
+    {.id = "volume-ball", .option = 181 /* volume-ball */, .page = 2, .section = 10, .order = 2,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.volume-ball.label", .help = "setting.volume-ball.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "volume-effects", .option = 165 /* volume-effects */, .page = 2, .section = 10, .order = 3,
+    {.id = "volume-effects", .option = 182 /* volume-effects */, .page = 2, .section = 10, .order = 3,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = RULES_volume_effects, .nrules = 1,
      .label = "setting.volume-effects.label", .help = "setting.volume-effects.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "volume-voices", .option = 166 /* volume-voices */, .page = 2, .section = 10, .order = 4,
+    {.id = "volume-voices", .option = 183 /* volume-voices */, .page = 2, .section = 10, .order = 4,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = RULES_volume_voices, .nrules = 1,
      .label = "setting.volume-voices.label", .help = "setting.volume-voices.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "volume-umpire", .option = 167 /* volume-umpire */, .page = 2, .section = 10, .order = 5,
+    {.id = "volume-umpire", .option = 184 /* volume-umpire */, .page = 2, .section = 10, .order = 5,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = RULES_volume_umpire, .nrules = 1,
      .label = "setting.volume-umpire.label", .help = "setting.volume-umpire.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "volume-crowd", .option = 168 /* volume-crowd */, .page = 2, .section = 10, .order = 6,
+    {.id = "volume-crowd", .option = 185 /* volume-crowd */, .page = 2, .section = 10, .order = 6,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 5, .unit = "unit.percent", .opens = -1, .rules = RULES_volume_crowd, .nrules = 1,
      .label = "setting.volume-crowd.label", .help = "setting.volume-crowd.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "audio-output", .option = 160 /* audio-output */, .page = 2, .section = 11, .order = 0,
+    {.id = "audio-output", .option = 177 /* audio-output */, .page = 2, .section = 11, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_audio_output, .nchoices = 4,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.audio-output.label", .help = "setting.audio-output.help", .value_default = NULL,
@@ -1630,7 +1902,7 @@ static const CfgRow ROWS[] = {
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.dsu-motion.label", .help = "setting.dsu-motion.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "button-glyphs", .option = 173 /* button-glyphs */, .page = 3, .section = 14, .order = 4,
+    {.id = "button-glyphs", .option = 190 /* button-glyphs */, .page = 3, .section = 14, .order = 4,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_button_glyphs, .nchoices = 9,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.button-glyphs.label", .help = "setting.button-glyphs.help", .value_default = NULL,
@@ -1639,20 +1911,50 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vibration, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vibration.label",
      .help = "setting.vibration.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "hd-rumble", .option = 152 /* hd-rumble */, .page = 3, .section = 15, .order = 1, .kind = CFG_KIND_TOGGLE,
+    {.id = "hit-vibration", .option = 154 /* hit-vibration */, .page = 3, .section = 15, .order = 1,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration, .nrules = 2,
+     .label = "setting.hit-vibration.label", .help = "setting.hit-vibration.help", .value_default = NULL,
+     .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
+    {.id = "hit-vibration-players", .option = -1, .page = 3, .section = 15, .order = 2, .kind = CFG_KIND_LINK,
+     .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
+     .unit = NULL, .opens = 7 /* players */, .rules = RULES_hit_vibration_players, .nrules = 3,
+     .label = "setting.hit-vibration-players.label", .help = "setting.hit-vibration-players.help",
+     .value_default = NULL, .value_changed = NULL, .flags = 0},
+    {.id = "hit-vibration-charge", .option = 163 /* hit-vibration-charge */, .page = 3, .section = 15, .order = 3,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration_charge, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration_charge,
+     .nrules = 3, .label = "setting.hit-vibration-charge.label", .help = "setting.hit-vibration-charge.help",
+     .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
+    {.id = "hd-rumble", .option = 152 /* hd-rumble */, .page = 3, .section = 15, .order = 4, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hd_rumble, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hd_rumble, .nrules = 2, .label = "setting.hd-rumble.label",
      .help = "setting.hd-rumble.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "rumble-strength", .option = 153 /* rumble-strength */, .page = 3, .section = 15, .order = 2,
+    {.id = "rumble-strength", .option = 153 /* rumble-strength */, .page = 3, .section = 15, .order = 5,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 300, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_rumble_strength, .nrules = 1,
      .label = "setting.rumble-strength.label", .help = "setting.rumble-strength.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "hd-rumble-settings", .option = -1, .page = 3, .section = 15, .order = 3, .kind = CFG_KIND_LINK,
+    {.id = "hd-rumble-settings", .option = -1, .page = 3, .section = 15, .order = 6, .kind = CFG_KIND_LINK,
      .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = 12 /* hd-rumble */, .rules = RULES_hd_rumble_settings, .nrules = 3,
      .label = "setting.hd-rumble-settings.label", .help = "setting.hd-rumble-settings.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
+    {.id = "hit-triggers", .option = 164 /* hit-triggers */, .page = 3, .section = 15, .order = 7,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_triggers, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_triggers, .nrules = 2,
+     .label = "setting.hit-triggers.label", .help = "setting.hit-triggers.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "pad-speaker", .option = 165 /* pad-speaker */, .page = 3, .section = 15, .order = 8,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker, .nchoices = 2, .list = -1,
+     .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker, .nrules = 5,
+     .label = "setting.pad-speaker.label", .help = "setting.pad-speaker.help", .value_default = NULL,
+     .value_changed = NULL, .flags = CFG_ROW_STRICT},
+    {.id = "pad-speaker-hits", .option = 166 /* pad-speaker-hits */, .page = 3, .section = 15, .order = 9,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker_hits, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker_hits,
+     .nrules = 6, .label = "setting.pad-speaker-hits.label", .help = "setting.pad-speaker-hits.help",
+     .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_STRICT},
     {.id = "language", .option = 13 /* language */, .page = 4, .section = 16, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_language, .nchoices = 17, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.language.label",
@@ -1765,12 +2067,12 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.ipc-yield.label",
      .help = "setting.ipc-yield.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "mutex-spin", .option = 178 /* mutex-spin */, .page = 6, .section = 26, .order = 2,
+    {.id = "mutex-spin", .option = 195 /* mutex-spin */, .page = 6, .section = 26, .order = 2,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 200, .step = 1, .unit = "unit.microseconds", .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.mutex-spin.label", .help = "setting.mutex-spin.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_ADVANCED},
-    {.id = "mutex-spin-handoff", .option = 179 /* mutex-spin-handoff */, .page = 6, .section = 26, .order = 3,
+    {.id = "mutex-spin-handoff", .option = 196 /* mutex-spin-handoff */, .page = 6, .section = 26, .order = 3,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_mutex_spin_handoff, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_mutex_spin_handoff,
      .nrules = 1, .label = "setting.mutex-spin-handoff.label", .help = "setting.mutex-spin-handoff.help",
@@ -1795,26 +2097,86 @@ static const CfgRow ROWS[] = {
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.wait-stats.label", .help = "setting.wait-stats.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "player1", .option = 154 /* player1 */, .page = 7, .section = 28, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "player1", .option = 171 /* player1 */, .page = 7, .section = 28, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player1, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player1.label", .help = "setting.player1.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player2", .option = 155 /* player2 */, .page = 7, .section = 28, .order = 1, .kind = CFG_KIND_CHOICE,
+    {.id = "hit-vibration1", .option = 155 /* hit-vibration1 */, .page = 7, .section = 28, .order = 1,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration1, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration1, .nrules = 3,
+     .label = "setting.hit-vibration1.label", .help = "setting.hit-vibration1.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "hit-vibration-strength1", .option = 156 /* hit-vibration-strength1 */, .page = 7, .section = 28,
+     .order = 2, .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1,
+     .lo = 0, .hi = 200, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_hit_vibration_strength1,
+     .nrules = 4, .label = "setting.hit-vibration-strength1.label", .help = "setting.hit-vibration-strength1.help",
+     .value_default = NULL, .value_changed = NULL, .flags = 0},
+    {.id = "pad-speaker1", .option = 167 /* pad-speaker1 */, .page = 7, .section = 28, .order = 3,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker1, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker1, .nrules = 6,
+     .label = "setting.pad-speaker1.label", .help = "setting.pad-speaker1.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "player2", .option = 172 /* player2 */, .page = 7, .section = 29, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player2, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player2.label", .help = "setting.player2.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player3", .option = 156 /* player3 */, .page = 7, .section = 28, .order = 2, .kind = CFG_KIND_CHOICE,
+    {.id = "hit-vibration2", .option = 157 /* hit-vibration2 */, .page = 7, .section = 29, .order = 1,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration2, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration2, .nrules = 3,
+     .label = "setting.hit-vibration2.label", .help = "setting.hit-vibration2.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "hit-vibration-strength2", .option = 158 /* hit-vibration-strength2 */, .page = 7, .section = 29,
+     .order = 2, .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1,
+     .lo = 0, .hi = 200, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_hit_vibration_strength2,
+     .nrules = 4, .label = "setting.hit-vibration-strength2.label", .help = "setting.hit-vibration-strength2.help",
+     .value_default = NULL, .value_changed = NULL, .flags = 0},
+    {.id = "pad-speaker2", .option = 168 /* pad-speaker2 */, .page = 7, .section = 29, .order = 3,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker2, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker2, .nrules = 6,
+     .label = "setting.pad-speaker2.label", .help = "setting.pad-speaker2.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "player3", .option = 173 /* player3 */, .page = 7, .section = 30, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player3, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player3.label", .help = "setting.player3.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player4", .option = 157 /* player4 */, .page = 7, .section = 28, .order = 3, .kind = CFG_KIND_CHOICE,
+    {.id = "hit-vibration3", .option = 159 /* hit-vibration3 */, .page = 7, .section = 30, .order = 1,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration3, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration3, .nrules = 3,
+     .label = "setting.hit-vibration3.label", .help = "setting.hit-vibration3.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "hit-vibration-strength3", .option = 160 /* hit-vibration-strength3 */, .page = 7, .section = 30,
+     .order = 2, .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1,
+     .lo = 0, .hi = 200, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_hit_vibration_strength3,
+     .nrules = 4, .label = "setting.hit-vibration-strength3.label", .help = "setting.hit-vibration-strength3.help",
+     .value_default = NULL, .value_changed = NULL, .flags = 0},
+    {.id = "pad-speaker3", .option = 169 /* pad-speaker3 */, .page = 7, .section = 30, .order = 3,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker3, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker3, .nrules = 6,
+     .label = "setting.pad-speaker3.label", .help = "setting.pad-speaker3.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "player4", .option = 174 /* player4 */, .page = 7, .section = 31, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player4, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player4.label", .help = "setting.player4.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
+    {.id = "hit-vibration4", .option = 161 /* hit-vibration4 */, .page = 7, .section = 31, .order = 1,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hit_vibration4, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hit_vibration4, .nrules = 3,
+     .label = "setting.hit-vibration4.label", .help = "setting.hit-vibration4.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
+    {.id = "hit-vibration-strength4", .option = 162 /* hit-vibration-strength4 */, .page = 7, .section = 31,
+     .order = 2, .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1,
+     .lo = 0, .hi = 200, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_hit_vibration_strength4,
+     .nrules = 4, .label = "setting.hit-vibration-strength4.label", .help = "setting.hit-vibration-strength4.help",
+     .value_default = NULL, .value_changed = NULL, .flags = 0},
+    {.id = "pad-speaker4", .option = 170 /* pad-speaker4 */, .page = 7, .section = 31, .order = 3,
+     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_pad_speaker4, .nchoices = 2,
+     .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_pad_speaker4, .nrules = 6,
+     .label = "setting.pad-speaker4.label", .help = "setting.pad-speaker4.help", .value_default = NULL,
+     .value_changed = NULL, .flags = 0},
 };
 
 static const CfgPage PAGES[] = {
@@ -1862,7 +2224,10 @@ static const CfgSection SECTIONS[] = {
     {"shaders", "section.advanced.shaders", 6 /* advanced */},
     {"system", "section.advanced.system", 6 /* advanced */},
     {"diagnostics", "section.advanced.diagnostics", 6 /* advanced */},
-    {"", NULL, 7 /* players */},
+    {"player1", "section.players.player1", 7 /* players */},
+    {"player2", "section.players.player2", 7 /* players */},
+    {"player3", "section.players.player3", 7 /* players */},
+    {"player4", "section.players.player4", 7 /* players */},
 };
 
 static const char *const OLD_game_scene_scale[] = {"1", "0"};
@@ -1887,7 +2252,7 @@ static const CfgAlias ALIASES[] = {
 };
 
 const char *const CFG_CAPABILITY_NAMES[CFG_CAP_COUNT] = {
-    "several-gpus", "gamepad", "hd-rumble", "keep-awake", "desktop-window", "dlss", "fsr", "xess", "upscale-auto", "several-displays", "display-modes", "reflex-boost", "dlss5",
+    "several-gpus", "gamepad", "hd-rumble", "keep-awake", "desktop-window", "dlss", "fsr", "xess", "upscale-auto", "several-displays", "display-modes", "reflex-boost", "dlss5", "hit-vibration", "dualsense",
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))

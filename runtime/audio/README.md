@@ -13,6 +13,8 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); the composition root register
 | `layout.c/.h` | The speaker layout (`auto`, `stereo`, `5.1`, `mono`) and the channel conversion (6 to 2 with ITU coefficients) |
 | `volume.c/.h` | The player's volume and the silence in the background, on the samples that leave for the sink |
 | `sound_group.c/.h`, `sound_groups_table.h` | The volume of the game's sounds by group (music, ball and racket...), called where the game works out each sound's volume; the table is written by `tools/survey/sound_groups.py` |
+| `sound_start.c/.h` | When one of the game's sounds starts, for who asks (`docs/dev/reference/audio.md#when-a-sound-starts`) |
+| `pad_sounds.c/.h` | The game's hit sounds, decoded from the player's sound archive into memory for the controller's speaker |
 | `sink.h` | `AudioSink`, the Audio output seam (`ARCHITECTURE.md` section 4) |
 | `sink_null.c` | No device: the host clock plays the frames (and `sink_close`) |
 | `sink_device.c` | The default output device through `platform.h` (WASAPI, PulseAudio) |

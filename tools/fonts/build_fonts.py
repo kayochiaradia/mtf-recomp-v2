@@ -11,8 +11,9 @@ A build is kept while its stamp (the pins, these scripts, buttons.toml, fontTool
 
 Output (build/fonts, copied beside the executable as fonts/ by an installer: docs/dev/reference/fonts.md#install):
   standard.ttf, chinese-simplified.otf, chinese-simplified-ext.ttf, chinese-traditional.otf, korean.otf, buttons.ttf,
-  buttons.map, ui-ellipsis.ttf, OFL-Noto-Sans.txt, OFL-Noto-Sans-CJK.txt, OFL-Noto-Sans-Symbols.txt,
-  OFL-MTFR-Buttons.txt, stamp.json
+  buttons.map, ui-ellipsis.ttf, menu-regular.ttf, menu-bold.ttf, menu-display.ttf, OFL-Noto-Sans.txt,
+  OFL-Noto-Sans-CJK.txt, OFL-Noto-Sans-Symbols.txt, OFL-MTFR-Buttons.txt, OFL-Atkinson-Hyperlegible-Next.txt,
+  OFL-Encode-Sans.txt, stamp.json
 doc: docs/dev/reference/fonts.md#rebuild
 
 Usage: uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]
@@ -41,7 +42,14 @@ import text_fonts  # noqa: E402
 # the console's built-in fonts' shared memory: 0x1100000 bytes hold the six (each behind an 8-byte header)
 SHARED_MEMORY = 0x1100000
 HEADER = 8
-LICENCES = {'Noto Sans OFL.txt': 'OFL-Noto-Sans.txt', 'Noto Sans CJK LICENSE': 'OFL-Noto-Sans-CJK.txt'}
+LICENCES = {'Noto Sans OFL.txt': 'OFL-Noto-Sans.txt', 'Noto Sans CJK LICENSE': 'OFL-Noto-Sans-CJK.txt',
+            'Atkinson Hyperlegible Next OFL.txt': 'OFL-Atkinson-Hyperlegible-Next.txt',
+            'Encode Sans OFL.txt': 'OFL-Encode-Sans.txt'}
+# The settings menu's faces: its regular and bold as their project ships them, byte for byte; the face of the name in
+# its banner is made here (menu_display).
+MENU_FACES = {'AtkinsonHyperlegibleNext-Regular.ttf': 'menu-regular.ttf',
+              'AtkinsonHyperlegibleNext-Bold.ttf': 'menu-bold.ttf'}
+MENU_DISPLAY = 'menu-display.ttf'
 # Noto Sans Math, Symbols and Symbols 2: the OFL text (the same as Noto Sans') under their own copyright notices
 SYMBOLS_LICENCE = 'OFL-Noto-Sans-Symbols.txt'
 SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'cff_glyphs.py', 'coverage.toml', 'button_font.py', 'buttons.toml')
@@ -73,7 +81,7 @@ def stamp_of(src: dict[str, Path]) -> str:
 
 def files() -> list[str]:
     return [t.file for t in text_fonts.TYPES] + [button_font.FILE, button_font.MAP] + list(LICENCES.values()) + \
-        [SYMBOLS_LICENCE, 'OFL-MTFR-Buttons.txt', 'ui-ellipsis.ttf']
+        [SYMBOLS_LICENCE, 'OFL-MTFR-Buttons.txt', 'ui-ellipsis.ttf'] + list(MENU_FACES.values()) + [MENU_DISPLAY]
 
 
 # doc: docs/dev/reference/fonts.md#ui-ellipsis
@@ -91,6 +99,27 @@ def ui_ellipsis(source: Path, output: Path) -> None:
         # font of the set does (the Noto fonts reserve no name; renaming is the clean way)
         for nid, value in {1: 'MTFR Sans Ellipsis', 3: 'mtf-recomp-v2;MTFRSansEllipsis-Regular',
                            4: 'MTFR Sans Ellipsis', 6: 'MTFRSansEllipsis-Regular'}.items():
+            font['name'].setName(value, nid, 3, 1, 0x409)
+        font.save(output)
+
+
+# doc: docs/dev/reference/fonts.md#the-menus-faces
+def menu_display(source: Path, output: Path) -> None:
+    """The face of the program's name in the menu's banner: the variable Encode Sans at weight 900 and width 95, cut
+    to ASCII. The licence reserves the name "Encode Sans", so this Modified Version takes another; its notices stay."""
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+    with TTFont(source) as variable:
+        font = instancer.instantiateVariableFont(variable, {'wght': 900, 'wdth': 95},
+                                                 overlap=instancer.OverlapMode.REMOVE)
+        options = subset.Options()
+        options.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]
+        keep = subset.Subsetter(options=options)
+        keep.populate(unicodes=range(0x20, 0x7F))
+        keep.subset(font)
+        for nid, value in {1: 'MTFR Display', 2: 'Regular', 3: 'mtf-recomp-v2;MTFRDisplay-Black',
+                           4: 'MTFR Display', 6: 'MTFRDisplay-Black'}.items():
             font['name'].setName(value, nid, 3, 1, 0x409)
         font.save(output)
 
@@ -144,7 +173,8 @@ def build(out: Path, jobs: int, force: bool = False) -> dict:
         facts.sort(key=lambda f: f['type'])
         facts.append(button_font.build(src[button_font.LETTERS], tmp))
     ui_ellipsis(tmp / text_fonts.TYPES[2].file, tmp / 'ui-ellipsis.ttf')
-    for pin_name, name in LICENCES.items():
+    menu_display(src['EncodeSans-variable.ttf'], tmp / MENU_DISPLAY)
+    for pin_name, name in (LICENCES | MENU_FACES).items():
         shutil.copyfile(src[pin_name], tmp / name)
     ofl = src['Noto Sans OFL.txt'].read_text(encoding='utf-8')
     body = ofl[ofl.index('This Font Software'):]

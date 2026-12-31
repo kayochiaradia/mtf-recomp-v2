@@ -4,8 +4,8 @@
 // LanguageCode out); no code copied.
 #include "services.h"
 
-// 0 GetLanguageCode() -> LanguageCode: the system language, the same value appletOE's GetDesiredLanguage gives
-// (this host takes every language as supported, so the title's language is the system's).
+// 0 GetLanguageCode() -> LanguageCode: the system language, as the console: appletOE's GetDesiredLanguage gives the
+// closest one the game has (services.md#the-games-language).
 static void get_language_code(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;

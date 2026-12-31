@@ -62,8 +62,8 @@ static void pose(const double eye[3], double yaw) {
 typedef struct {
     VkTexView S, D2, G, L, B, T, Win;
     VkBinding c5, c13, c6, c10;
-    VkShader cam5, cam13, cam6, rect, free_vs, gs, fs, composite;
-    VkPipe camera, crowd, hud, quad, full, geometry, final;
+    VkShader cam5, cam13, cam6, rect, free_vs, gs, fs, composite, copier;
+    VkPipe camera, crowd, hud, quad, full, geometry, final, copy;
     VkRec r;
     VkGfxKey k;
 } Scene;
@@ -88,6 +88,7 @@ static void setup(Scene *s) {
     s->rect = (VkShader){.spv = (uint32_t *)RECT_VS, .nspv = sizeof RECT_VS / 4, .bind = &s->c10, .nbind = 1};
     s->free_vs = (VkShader){.spv = (uint32_t *)FREE_VS, .nspv = sizeof FREE_VS / 4};
     s->composite.game_composite = 1;
+    s->copier.scene_copy = 1;
     s->camera = (VkPipe){.stage = {&s->cam5, &s->fs}};
     s->crowd = (VkPipe){.stage = {&s->cam13, &s->fs}};
     s->hud = (VkPipe){.stage = {&s->cam6, &s->fs}};
@@ -95,6 +96,7 @@ static void setup(Scene *s) {
     s->full = (VkPipe){.stage = {&s->free_vs, &s->fs}};
     s->geometry = (VkPipe){.stage = {&s->free_vs, &s->fs, &s->gs}};
     s->final = (VkPipe){.stage = {&s->free_vs, &s->composite}};
+    s->copy = (VkPipe){.stage = {&s->free_vs, &s->copier}};
     s->r = (VkRec){.width = W, .height = H, .layers = 1};
     s->k = (VkGfxKey){.depth_minus_one = 1};
 }
@@ -169,6 +171,74 @@ static unsigned frame(Scene *s, unsigned flags) {
     return j;
 }
 enum { CROWD_J = 1 << 1, CAMERA_J = 1 << 2, GEOMETRY_J = 1 << 3, TRANSPARENT_J = 1 << 6 };
+
+// One view of split screen: every view draws into the same images and has its own post-processing and composite.
+// Returns bit 0: its solid was jittered, 1: its transparent draw after the game's copy of the colour was,
+// 2: the composite may leave the game's anti-aliasing out.
+static unsigned split_view(Scene *s, int camera) {
+    vk_scene_clear(s->S.image, 1);
+    unsigned out = (unsigned)draw(s, camera ? &s->camera : &s->crowd, camera ? CAMERA : CROWD, &s->L, &s->S, 1, 1, NULL, NULL);
+    draw(s, &s->copy, 0, &s->B, NULL, 0, 0, &s->L, NULL);
+    out |= (unsigned)draw(s, &s->camera, CAMERA, &s->L, &s->S, 1, 0, &s->B, NULL) << 1;
+    draw(s, &s->full, 0, &s->B, NULL, 0, 0, &s->L, NULL);
+    draw(s, &s->full, 0, &s->T, NULL, 0, 0, &s->L, &s->B);
+    out |= (unsigned)vk_scene_resolved() << 2;   // the composite's pipeline is chosen before the draw
+    draw(s, &s->final, 0, &s->Win, NULL, 0, 0, &s->T, NULL);
+    return out;
+}
+
+// Two cameras in one frame: each view has its own token, history, phase and cut, and its own answer for the composite.
+static void split_screen(Scene *s) {
+    const double one[3] = {0, 3, 10}, other[3] = {0, 3, -10};
+    pose(one, 0);
+    frame(s, 0);
+    vk_scene_present();   // no scene: any history of the test before is gone
+    frame(s, 0);
+    unsigned first[2] = {0}, calls = seen.calls;
+    uint64_t token[2];
+    for (int f = 0; f < 4; f++) {
+        for (int v = 0; v < 2; v++) {
+            pose(v ? other : one, v ? 3.14159 : 0);
+            first[v] = split_view(s, 1);
+            CHECK_EQ(seen.calls, ++calls);
+            token[v] = seen.last.camera_token;
+            CHECK_EQ(seen.frame.index, (unsigned)v);
+            CHECK_EQ(vk_scene_view_index(token[v]), (unsigned)v);
+            CHECK_EQ(first[v], f ? 7u : 4u);   // the copy ends nothing: the draw after it is jittered too
+            CHECK_EQ(seen.last.cut, f ? VIEW_CONTINUOUS : VIEW_FIRST_AFTER_CUT);
+            if (f) CHECK_EQ(seen.frame.phase_index, (uint32_t)(f - 1));
+            if (f) CHECK(fabs(seen.previous.eye[2] - (v ? -10 : 10)) < 1e-4);   // its own last camera, not the other's
+        }
+        CHECK(token[0] != token[1]);
+        vk_scene_present();
+        CHECK(vk_scene_present_resolved());
+    }
+    // The second view loses its camera: only its composite keeps the game's anti-aliasing, the first one goes on.
+    pose(one, 0);
+    CHECK_EQ(split_view(s, 1), 7);
+    CHECK_EQ(split_view(s, 0) & 4, 0);
+    vk_scene_present();
+    CHECK(!vk_scene_present_resolved());
+    CHECK_EQ(split_view(s, 1), 7);
+    CHECK_EQ(seen.last.cut, VIEW_CONTINUOUS);
+    pose(other, 3.14159);
+    CHECK_EQ(split_view(s, 1), 4);
+    CHECK_EQ(seen.last.cut, VIEW_FIRST_AFTER_CUT);
+    // A portrait drawn with S into the window after the last composite opens nothing.
+    uint64_t views = vk_scene_counts().views;
+    vk_scene_clear(s->S.image, 1);
+    CHECK_EQ(draw(s, &s->camera, CAMERA, &s->Win, &s->S, 1, 1, NULL, NULL), 0);
+    CHECK_EQ(vk_scene_counts().views, views);
+    vk_scene_present();
+    // One of its images retired between the views: nothing more opens in that frame.
+    pose(one, 0);
+    split_view(s, 1);
+    vk_scene_retired(s->S.image);
+    views = vk_scene_counts().views;
+    CHECK_EQ(split_view(s, 1), 0);
+    CHECK_EQ(vk_scene_counts().views, views);
+    vk_scene_present();
+}
 
 // The descriptor already resolved the host bytes. A second read of the same draw must not translate
 // them again. The following draw can reuse the address with a different mapping.
@@ -385,6 +455,8 @@ static void recognition(Cpu *c) {
     vk_scene_clear(s.S.image, 1);
     CHECK_EQ(draw(&s, &s.camera, CAMERA, &s.Win, &s.S, 1, 1, NULL, NULL), 0);
     CHECK_EQ(vk_scene_counts().views, before);
+    vk_scene_present();
+    split_screen(&s);
     // An SDR composite with a depth-tested source (e.g. a menu) is not a linear lighting chain.
     vk_scene_present();
     s.L.format = VK_FORMAT_R8G8B8A8_UNORM;

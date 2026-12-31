@@ -485,12 +485,16 @@ static void af_pop_launch_parameter(IpcObject *self, const IpcRequest *rq, IpcRe
 }
 
 // Command 21 GetDesiredLanguage() -> LanguageCode: the system language when the title supports it, else the first
-// language it supports in the console's order. A .nup carries no control data to list the title's languages; every
-// language is taken as supported, so the answer is the system language (services.md#appletoe, assumptions).
+// language it supports in the console's order. A .nup carries no control data to list the title's languages: they are
+// the game's own list, and the closest of it answers for the others.
+// doc: docs/dev/reference/services.md#the-games-language
 static void af_get_desired_language(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;
-    uint64_t code = settings_language_code(settings_language());
+    int system = settings_language(), title = settings_title_language(system);
+    uint64_t code = settings_language_code(title);
+    if (title != system) rt_log("settings: the game has no %.8s: it is told %.8s",
+                                (const char *)&(uint64_t){settings_language_code(system)}, (const char *)&code);
     IPC_OUT(rs, code);
 }
 

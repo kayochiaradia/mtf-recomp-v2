@@ -1,8 +1,9 @@
-// Recognises the 3D scene view of each frame on the replay thread (plano-28 lot B: sections 3.1, 3.2, 3.3 and 3.7).
+// Recognises the 3D scene views of each frame on the replay thread (plano-28 lot B: sections 3.1, 3.2, 3.3 and 3.7).
 // The previous frame's composite chain names the scene's depth (S) and colour (L) images; the view opens at the first
 // depth-writing draw on S and ends before the first draw or dispatch without S that samples L (post-processing). The
 // camera is the VS c5 block of the first draw on S whose position reads c5's view-projection rows, copied when the
-// draw is recorded. GTAO can use this camera without enabling jitter or temporal reconstruction.
+// draw is recorded. GTAO can use this camera without enabling jitter or temporal reconstruction. Split screen draws its
+// views one after another into the same images, each with its own post-processing and composite: each is one view here.
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 #include <math.h>
 #include <stdlib.h>
@@ -29,15 +30,25 @@ typedef struct ShaderFacts { struct ShaderFacts *next; const VkShader *shader; V
 static SceneFrame fr;
 static SceneCounts counts;
 static uint64_t first_abandoned, last_abandoned;
-static int consumer, frame_evaluated, frame_camera;   // this frame: taken by a consumer, had a camera
-static int previous_evaluated, previous_camera;      // the previous frame's
-static int have_older;
+// What a view keeps from one frame to the next. Views of one frame share nothing but the images they draw into.
+typedef struct {
+    int evaluated, has_camera;          // in the frame before (or before the menu: vk_scene_history_held)
+    int now_evaluated, now_camera;      // in this frame
+    int have_older;
+    TemporalCamera older, camera;
+    uint64_t step;                      // the game's step of camera (0: not known)
+    ViewSurface color, depth;
+    uint32_t phase;
+    unsigned idle;                      // presents since it was last drawn; its GPU memory goes after a second
+} ViewPast;
+static ViewPast past[SCENE_VIEWS];
+static int consumer;
+static int closed;         // no more views in this frame
+static int cleared_again;  // S was cleared after the last view ended: the next draw into S and L opens another
+static float clear_again;
+static int resolved;       // the last view was evaluated, and no other began
+static int shown;          // the last present: every view of the frame was evaluated
 static int hold_left;      // presents the history still survives without a view once the focus is back
-static int missed;         // the last present had no evaluated view (the history can be held through it)
-static TemporalCamera older, previous;
-static uint64_t previous_step;   // the game's step of previous (0: not known)
-static ViewSurface previous_color, previous_depth;
-static uint32_t phase_index;
 static VkImage learned_depth, learned_color;   // from the previous frame's composite chain
 static VkImage samples[SAMPLES];
 static unsigned nsamples;
@@ -59,7 +70,7 @@ static void frame_reset(void) {
     fr = (SceneFrame){.camera_state = SCENE_NO_C5_WRITER};
     memset(written, 0, sizeof written);
     chain_state = 0, chain_depth = chain_color = VK_NULL_HANDLE;
-    frame_evaluated = frame_camera = 0;
+    closed = cleared_again = resolved = 0;
 }
 
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
@@ -72,8 +83,8 @@ void vk_scene_start(void) {
     vk_scene_on = track_camera || vk_scene_gtao();
     counts = (SceneCounts){0};
     first_abandoned = last_abandoned = 0;
-    have_older = previous_evaluated = previous_camera = 0, phase_index = 0, previous_step = 0;
-    hold_left = missed = 0;
+    memset(past, 0, sizeof past);
+    hold_left = shown = 0;
     learned_depth = learned_color = VK_NULL_HANDLE;
     frame_reset();
     vk_scene_bind();   // court markings can read a model bank even when the scene consumer is off
@@ -82,8 +93,8 @@ void vk_scene_start(void) {
            : "none (recognition and checks only)");
 }
 
-int vk_scene_resolved(void) { return vk_scene_on && frame_evaluated; }
-int vk_scene_present_resolved(void) { return vk_scene_on && previous_evaluated && !missed; }
+int vk_scene_resolved(void) { return vk_scene_on && resolved; }
+int vk_scene_present_resolved(void) { return vk_scene_on && shown; }
 void vk_scene_test_consumer(int present) { consumer = present; }
 void vk_scene_test_gpu(int (*fn)(VkRec *r, const SceneEval *e)) { gpu = fn ? fn : vk_scene_gpu_evaluate; }
 const SceneFrame *vk_scene_frame(void) { return &fr; }
@@ -124,7 +135,9 @@ void vk_scene_sample(const VkTexView *v) {
 }
 
 void vk_scene_clear(VkImage image, float depth) {
-    if (image && image == learned_depth && fr.phase == SCENE_IDLE) fr.clear = depth, fr.cleared = 1;
+    if (!image || image != learned_depth) return;
+    if (fr.phase == SCENE_IDLE) fr.clear = depth, fr.cleared = 1;
+    else if (fr.phase == SCENE_ENDED) clear_again = depth, cleared_again = 1, resolved = 0;
 }
 
 static void abandon(const char *reason) {
@@ -159,7 +172,7 @@ void vk_scene_retired(VkImage image) {
         if (vk_scale_original(image)) vk_scale_present(), fr.scaled = 0;
         else restore_due = 1;
     }
-    if (fr.phase != SCENE_ENDED) fr.phase = SCENE_ENDED;   // its images may be gone: nothing more in this frame
+    fr.phase = SCENE_ENDED, closed = 1;   // its images may be gone: nothing more in this frame
     chain_state = -1;
 }
 
@@ -353,7 +366,9 @@ static int view_rect(const VkRec *r, VkRect2D *out) {
 
 static void open_view(VkRec *r) {
     VkRect2D rect;
+    ViewPast *was = &past[fr.index];
     fr.phase = SCENE_OPEN;
+    was->idle = 0;
     counts.views++;
     if (!view_rect(r, &rect)) {   // no rectangle the vectors can cover: recognised, never evaluated
         fr.camera_state = SCENE_BAD_VIEWPORT;
@@ -366,10 +381,10 @@ static void open_view(VkRec *r) {
     fr.depth_id = g_st.zt;
     fr.render = rect.extent;
     if (vk_view_at_scene() && !vk_view_scene_size(rect.extent, &fr.render)) fr.render = (VkExtent2D){0};
-    fr.phase_index = phase_index;
+    fr.phase_index = was->phase;
     fr.phase_count = camera_phase_count(rect.extent.width, fr.render.width, 0);
-    fr.jittered = consumer && previous_evaluated && fr.cleared && fr.render.width && fr.render.height;
-    if (!fr.jittered || !camera_jitter(phase_index, fr.phase_count, (int)fr.render.width,
+    fr.jittered = consumer && was->evaluated && fr.cleared && fr.render.width && fr.render.height;
+    if (!fr.jittered || !camera_jitter(was->phase, fr.phase_count, (int)fr.render.width,
                                        fr.viewport.height < 0 ? -(int)fr.render.height : (int)fr.render.height,
                                        &fr.jitter))
         fr.jitter = (CameraJitter){{0}}, fr.jittered = 0;
@@ -377,11 +392,12 @@ static void open_view(VkRec *r) {
 
 // Use the same pose history when selecting jitter and when supplying vectors to the provider.
 // doc: docs/dev/reference/vk-backend.md#scene-cuts-and-history
-// The steps of the game since previous (frame-pipeline.md#temporal-data-across-steps-without-a-picture): 1 to 4 when
+// The steps of the game since the view's last camera (frame-pipeline.md#temporal-data-across-steps-without-a-picture): 1 to 4 when
 // steps without a picture lie between; 1 otherwise (a longer gap is no picture interval, the strict limits apply).
 static int scene_cut(const VkRec *r, int changed) {
-    uint64_t step = r->job ? r->job->step : 0, d = step && previous_step ? step - previous_step : 1;
-    return camera_cut_steps(have_older ? &older : NULL, previous_camera ? &previous : NULL, &fr.camera, changed,
+    const ViewPast *was = &past[fr.index];
+    uint64_t step = r->job ? r->job->step : 0, d = step && was->step ? step - was->step : 1;
+    return camera_cut_steps(was->have_older ? &was->older : NULL, was->has_camera ? &was->camera : NULL, &fr.camera, changed,
                             d >= 1 && d <= 4 ? (int)d : 1);
 }
 
@@ -394,7 +410,8 @@ static void scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
     int first = !fr.draws[SCENE_JITTERED] && !fr.draws[SCENE_SCREEN_SPACE] && !fr.draws[SCENE_NO_JITTER_FRAME];
     if (first && fr.jittered && fr.camera_state != SCENE_NO_C5_WRITER) {
         // Only cancel before any scene geometry. A late camera must keep the same offset as its crowd.
-        int changed = fr.depth.image != previous_depth.image || (fr.color.image && fr.color.image != previous_color.image);
+        const ViewPast *was = &past[fr.index];
+        int changed = fr.depth.image != was->depth.image || (fr.color.image && fr.color.image != was->color.image);
         if (fr.camera_state != SCENE_CAMERA_OK || scene_cut(r, changed))
             fr.jittered = 0, fr.jitter = (CameraJitter){0};
     }
@@ -430,6 +447,16 @@ static int restore(VkRec *r) {
 // be shown without its reconstruction.
 static int unpictured(const VkRec *r) { return r->job && r->job->no_picture; }
 
+// Another view of split screen: the last one has ended, S was cleared again, and this draw goes into S and L at once.
+// A portrait or a HUD element that reuses S after the composite draws into the window, never into L.
+// doc: docs/dev/reference/vk-backend.md#split-screen
+static int another_view(const VkRec *r) {
+    if (fr.phase != SCENE_ENDED || closed || !cleared_again || fr.index + 1 >= SCENE_VIEWS) return 0;
+    for (int i = 0; i < 8; i++)
+        if (r->color[i] && r->color[i]->image == learned_color) return 1;
+    return 0;
+}
+
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
     if (restore(r)) return -1;   // the view has ended: this draw is not the scene's
@@ -438,9 +465,15 @@ int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
     int writes = vk_state_field(VKS_DS_DEPTH_TEST, g_st.ds) && vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds);
     // Selection portraits and HUD elements can reuse the depth image after the background composite.
     // They never feed the current frame's tone mapper and must not open or jitter a court view.
-    if (fr.phase == SCENE_IDLE && p->stage[1] && p->stage[1]->game_composite) fr.phase = SCENE_ENDED;
+    if (fr.phase == SCENE_IDLE && p->stage[1] && p->stage[1]->game_composite) fr.phase = SCENE_ENDED, closed = 1;
     else if (fr.phase == SCENE_IDLE && on_depth && writes) open_view(r);
-    else if (fr.phase == SCENE_OPEN && !on_depth && sampled(learned_color)) ends = 1;
+    else if (on_depth && writes && another_view(r)) {
+        fr = (SceneFrame){.camera_state = SCENE_NO_C5_WRITER, .index = fr.index + 1, .clear = clear_again, .cleared = 1};
+        cleared_again = resolved = 0;
+        open_view(r);
+    }
+    // The game's own copy of the unfinished colour, for effects that bend it: the view goes on after it.
+    else if (fr.phase == SCENE_OPEN && !on_depth && sampled(learned_color)) ends = !(p->stage[1] && p->stage[1]->scene_copy);
     else if (fr.phase == SCENE_OPEN && p->stage[1] && p->stage[1]->game_composite) {
         abandon("early composite");
         if (fr.scaled) {
@@ -467,9 +500,10 @@ static int same_surface(const ViewSurface *a, const ViewSurface *b) {
            !memcmp(&a->extent, &b->extent, sizeof a->extent) && !memcmp(&a->rect, &b->rect, sizeof a->rect);
 }
 
-// The camera token of a view: its family and its index in rectangle order (one scene view per frame here; split
-// screen gives later views their own index). Never an image address, so a history survives reused storage.
+// The camera token of a view: its family and its index in drawing order. Never an image address, so a history
+// survives reused storage. A view that takes another's place is a camera cut like any other.
 static uint64_t camera_token(ViewFamily family, unsigned index) { return ((uint64_t)family << 8 | index) + 1; }
+unsigned vk_scene_view_index(uint64_t token) { return (unsigned)((token - 1) & 0xff); }
 
 // doc: docs/dev/reference/vk-backend.md#scene-cuts-and-history
 void vk_scene_evaluate(VkRec *r) {
@@ -479,23 +513,25 @@ void vk_scene_evaluate(VkRec *r) {
         vk_scene_gpu_fallback(r, &fr);          // a reduced view begun before the camera was known goes back
         return;
     }
-    int changed = !same_surface(&previous_color, &fr.color) || !same_surface(&previous_depth, &fr.depth);
+    ViewPast *was = &past[fr.index];
+    int changed = !same_surface(&was->color, &fr.color) || !same_surface(&was->depth, &fr.depth);
     // a camera cut: no previous camera, or a jump or new surfaces (the vectors are zero); a new history also when the
     // consumer did not take the frame before
     int jump = scene_cut(r, changed);
-    int cut = jump || !previous_evaluated;
-    SceneEval e = {&fr, jump ? NULL : &previous, camera_token(VIEW_SCENE, 0), cut ? VIEW_FIRST_AFTER_CUT : VIEW_CONTINUOUS,
+    int cut = jump || !was->evaluated;
+    SceneEval e = {&fr, jump ? NULL : &was->camera, camera_token(VIEW_SCENE, fr.index), cut ? VIEW_FIRST_AFTER_CUT : VIEW_CONTINUOUS,
                    r->job ? r->job->seq : 0};
     int ok = gpu(r, &e);
-    counts.cuts += jump && previous_camera;
+    counts.cuts += jump && was->has_camera;
     counts.evaluated += ok != 0;
-    frame_camera = 1, frame_evaluated = ok;
-    have_older = ok && previous_evaluated && previous_camera && !changed;
-    if (have_older) older = previous;
-    previous = fr.camera, previous_color = fr.color, previous_depth = fr.depth;
-    previous_step = r->job ? r->job->step : 0;
-    previous_camera = 1, previous_evaluated = ok;
-    if (ok) phase_index = cut ? 0 : fr.phase_index + 1;   // the phase moves on only after a taken frame
+    resolved = ok != 0;
+    was->now_camera = 1, was->now_evaluated = ok != 0;
+    was->have_older = ok && was->evaluated && was->has_camera && !changed;
+    if (was->have_older) was->older = was->camera;
+    was->camera = fr.camera, was->color = fr.color, was->depth = fr.depth;
+    was->step = r->job ? r->job->step : 0;
+    was->has_camera = 1, was->evaluated = ok != 0;
+    if (ok) was->phase = cut ? 0 : fr.phase_index + 1;   // the phase moves on only after a taken frame
 }
 
 // Out of focus (the settings menu, which stands for HOME) the game draws black and its match stands still: the picture
@@ -504,6 +540,26 @@ void vk_scene_evaluate(VkRec *r) {
 // surfaces as any other.
 // doc: docs/dev/reference/vk-backend.md#the-history-behind-the-menu
 int vk_scene_history_held(void) { return !step_rate_in_focus() || hold_left > 0; }
+
+static void end_views(void) {
+    unsigned drawn = fr.phase == SCENE_IDLE ? fr.index : fr.index + 1, taken = 0;
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) taken += past[i].now_evaluated != 0;
+    shown = taken && taken == drawn;
+    if (!step_rate_in_focus()) hold_left = HOLD_PRESENTS;
+    else if (taken) hold_left = 0;
+    else if (hold_left) hold_left--;
+    int held = vk_scene_history_held();
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) {
+        ViewPast *v = &past[i];
+        if (!held) {
+            if (!v->now_evaluated) v->evaluated = v->have_older = 0;
+            if (!v->now_camera) v->has_camera = 0;
+        }
+        v->now_evaluated = v->now_camera = 0;
+        // The first view's memory stays: every match comes back to it.
+        if (i && !held && ++v->idle == VK_VIEW_KEEP_FRAMES) vk_scene_gpu_release(i), vk_objects_release(i);
+    }
+}
 
 void vk_scene_present(void) {
     int next = track_camera || vk_scene_gtao();
@@ -515,14 +571,7 @@ void vk_scene_present(void) {
     vk_scale_present();
     vk_objects_present();
     if (fr.phase == SCENE_OPEN) abandon("present");
-    if (!step_rate_in_focus()) hold_left = HOLD_PRESENTS;
-    else if (frame_evaluated) hold_left = 0;
-    else if (hold_left) hold_left--;
-    missed = !frame_evaluated;
-    if (!vk_scene_history_held()) {
-        if (!frame_evaluated) previous_evaluated = have_older = 0;
-        if (!frame_camera) previous_camera = 0;
-    }
+    end_views();
     if (next && chain_state == 1) learned_depth = chain_depth, learned_color = chain_color;
     else {
         counts.unlearned += learned_depth != VK_NULL_HANDLE;

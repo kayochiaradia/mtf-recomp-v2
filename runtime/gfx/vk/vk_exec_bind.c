@@ -307,6 +307,25 @@ static void unregistered(const VkShader *s, const VkBinding *b, uint32_t h, int 
                  e[0], e[1], e[2], e[3]);
 }
 
+// A texture the draw reads that is also one of its targets. Its own colour pixels are read from a copy; the depth it
+// tests without writing may be read as it is. What is left (another level or layer of the same image, depth that is
+// written) is logged once per shader. doc: docs/dev/reference/vk-backend.md#a-draw-that-reads-its-own-target
+static VkImageView own_target(VkRec *r, const VkShader *s, const VkTexView *v) {
+    if (!v->tex) return VK_NULL_HANDLE;
+    for (int i = 0; i < g_st.nrt; i++) {
+        const VkTexView *t = r->color[i];
+        if (!t || t->tex != v->tex) continue;
+        if (vk_feedback_same(v, t)) return vk_feedback_view(r, v, t);
+        if (v->base_level < t->base_level + 1 && t->base_level < v->base_level + v->levels)
+            vk_exec_once(s->key, "vk exec: shader %.16s samples levels %u to %u of its own colour target (level %u)",
+                         s->key, v->base_level, v->base_level + v->levels - 1, t->base_level);
+    }
+    if (r->depth && r->depth->tex == v->tex && vk_state_field(VKS_DS_DEPTH_TEST, g_st.ds) &&
+        vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds))
+        vk_exec_once(s->key, "vk exec: shader %.16s reads the depth its draw writes", s->key);
+    return VK_NULL_HANDLE;
+}
+
 static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
     const uint8_t *bank = b->bank == 2 ? g_st.texture_bank[stage].bytes : bank0(B);
     uint32_t h = rd32(bank, b->byte), tid = h & 0xfffff, sid = h >> 20, view = 0, sdesc = 0;
@@ -336,6 +355,11 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
                  v ? "" : " (none: zeros)");
+    if (!v && view && b->shadow) {   // a colour texture where the shader compares depths (vk_tex.c names the texture)
+        char once[24];
+        snprintf(once, sizeof once, "depth %.16s", s->key);
+        vk_exec_once(once, "vk exec: shader %.16s compares with zero depth at binding %u", s->key, b->binding);
+    }
     if (!v) v = vk_tex_dummy(b->type);
     if (image) return add_image(B, b, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, v, VK_NULL_HANDLE);
     VkSampler smp;
@@ -350,6 +374,8 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
         vk_trace_log("    sampler %u: %s", sdesc, d);
     }
     add_image(B, b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, v, smp);
+    VkImageView copy = stage == 5 ? VK_NULL_HANDLE : own_target(r, s, v);
+    if (copy) B->img[B->n - 1].imageView = copy;
 }
 
 static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
@@ -376,26 +402,6 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
     return 1;
 }
 
-// A texture the draw reads that is also an attachment of the open pass (a feedback loop): logged once per shader.
-static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
-    if (!r->rendering) return;
-    // vk_exec_begin_pass refreshed the targets for this draw. Slots beyond nrt are always empty.
-    // doc: docs/dev/reference/vk-backend.md#banks-and-descriptors
-    for (uint32_t i = 0; i < B->nprep; i++) {
-        const VkTex *t = B->prep[i];
-        int depth = r->depth && r->depth->tex == t;
-        if (!depth) {
-            int k = 0;
-            while (k < g_st.nrt && (!r->color[k] || r->color[k]->tex != t)) k++;
-            if (k == g_st.nrt) continue;
-        }
-        const char *fs = p->stage[1] ? p->stage[1]->key : "-";
-        vk_exec_once(fs, "vk exec: fs %.16s reads its own %s attachment (a feedback loop)", fs,
-                     depth ? "depth/stencil" : "colour");
-        return;   // every other match in this draw has the same fragment shader and log key
-    }
-}
-
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
     static Binds B;
     if (vk_temporal_active) vk_temporal_bind();
@@ -412,7 +418,6 @@ int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t gro
             if (p->stage[k]) ok = bind_stage(r, &B, p->stage[k], k);
     }
     if (!ok) return 0;
-    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) note_feedback(r, p, &B);
     // Textures whose contents must come from memory first: outside the render pass.
     int stale = 0;
     for (uint32_t i = 0; i < B.nprep; i++) stale |= vk_tex_stale(B.prep[i]);

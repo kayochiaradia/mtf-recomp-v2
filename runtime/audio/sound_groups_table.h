@@ -1,6 +1,9 @@
 // Written by tools/survey/sound_groups.py from the player's copy (1.1.1): do not edit.
 // Runs of sound numbers: each entry's group holds up to the next one's first number.
 #define SOUND_COUNT 7532
+// The sound players of the ordinary hits and of the Fever Rackets' own effects.
+#define PLAYER_HITS 6
+#define PLAYER_FEVER 9
 static const SoundRun RUNS[] = {
     {0, SOUND_MUSIC}, {68, SOUND_EFFECTS}, {74, SOUND_CROWD}, {79, SOUND_EFFECTS}, {86, SOUND_CROWD},
     {92, SOUND_VOICES}, {457, SOUND_UMPIRE}, {5474, SOUND_EFFECTS}, {5540, SOUND_CROWD}, {5544, SOUND_EFFECTS},

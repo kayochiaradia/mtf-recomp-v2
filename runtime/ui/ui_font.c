@@ -2,7 +2,8 @@
 //
 // Each glyph is rasterised once per size and weight into a 2048 x 2048 coverage atlas packed in shelves (rows of
 // similar height), with a pixel of space around it so filtering never reads a neighbour. When the atlas or the glyph
-// table is full, both start again (the epoch changes: the overlay uploads the whole atlas once more). Bold is the
+// table is full, both start again (the epoch changes: the overlay uploads the whole atlas once more). Bold, but for
+// the menu's own bold face, is the
 // outline pushed outwards along each point's bisector before rasterising (FreeType's emboldening, written from its
 // description: the left edge stays, the advance grows by the strength).
 #include "ui_font.h"
@@ -20,7 +21,7 @@
 #include "ui_draw.h"
 #include "ui_strings.h"
 
-enum { SLOTS = 16384, MAX_GLYPHS = 12288, SHELVES = 256, KERN_SLOTS = 4096 };
+enum { SLOTS = 16384, MAX_GLYPHS = 12288, SHELVES = 256, KERN_SLOTS = 4096, TEXT_FACES = UI_FACE_KO + 1 };
 
 typedef struct {
     uint8_t *data;
@@ -43,7 +44,8 @@ static struct {
     char dir[1100];
     Face face[UI_FACES];
     PlButtonMap *map;
-    uint8_t chain[UI_FACES - 1];   // the text fonts in the order the language prefers
+    uint8_t chain[TEXT_FACES];   // the text fonts in the order the language prefers
+    int plain;                     // the menu's texts are set in the standard font (Russian)
     UiFace ellipsis;
     uint8_t *pixels;
     uint64_t band[UI_ATLAS / OV_BAND];
@@ -59,7 +61,8 @@ static struct {
 } g;
 
 static const char *const FILES[UI_FACES] = {"standard.ttf", "chinese-simplified.otf", "chinese-simplified-ext.ttf",
-                                            "chinese-traditional.otf", "korean.otf", "buttons.ttf"};
+                                            "chinese-traditional.otf", "korean.otf", "buttons.ttf",
+                                            "menu-regular.ttf", "menu-bold.ttf", "menu-display.ttf"};
 
 static int face_load(int f) {
     Face *x = &g.face[f];
@@ -70,7 +73,8 @@ static int face_load(int f) {
     x->data = plat_file_read(path, &x->size);
     int off = x->data ? stbtt_GetFontOffsetForIndex(x->data, 0) : -1;
     x->ok = off >= 0 && stbtt_InitFont(&x->info, x->data, off);
-    if (!x->ok) rt_log("ui: the font %s could not be read: its characters are not shown", path);
+    if (!x->ok) rt_log("ui: the font %s could not be read: its characters come from another font, or are not "
+                       "shown when none has them", path);
     return x->ok;
 }
 
@@ -120,8 +124,9 @@ void ui_fonts_prefer(UiFace face) {
     const uint8_t *c = face == UI_FACE_SC ? HANS : face == UI_FACE_TC ? HANT : face == UI_FACE_KO ? KO : OTHER;
     // doc: docs/dev/reference/fonts.md#ui-ellipsis
     UiFace ellipsis = face == UI_FACE_STANDARD && strcmp(ui_strings_code(), "ja") ? UI_FACE_SC_EXT : face;
-    if (g.ellipsis != ellipsis || memcmp(g.chain, c, sizeof g.chain)) {
-        g.ellipsis = ellipsis;
+    int plain = !strcmp(ui_strings_code(), "ru");   // the menu's face has no Cyrillic
+    if (g.ellipsis != ellipsis || g.plain != plain || memcmp(g.chain, c, sizeof g.chain)) {
+        g.ellipsis = ellipsis, g.plain = plain;
         memcpy(g.chain, c, sizeof g.chain);
         if (g.pixels) atlas_reset();   // a Han character may now come from another font
     }
@@ -275,6 +280,7 @@ static const UiGlyph *cached(uint64_t key, float px, float bold_px, FindFn find,
         if (g.slot[h].key == key) return g.slot[h].glyph < 0 ? NULL : &g.glyphs[g.slot[h].glyph];
         int face, gid;
         if (!find(key, arg, &face, &gid)) return g.slot[h].key = key, g.slot[h].glyph = -1, NULL;
+        if (face == UI_FACE_MENU_BOLD || face == UI_FACE_DISPLAY) bold_px = 0;   // drawn bold already
         if (g.nglyphs < MAX_GLYPHS && g.nglyphs < SLOTS / 2 && rasterise(face, gid, px, bold_px, &g.glyphs[g.nglyphs])) {
             g.slot[h].key = key, g.slot[h].glyph = g.nglyphs;
             return &g.glyphs[g.nglyphs++];
@@ -286,17 +292,32 @@ static const UiGlyph *cached(uint64_t key, float px, float bold_px, FindFn find,
 
 static uint64_t size_key(float px) { return (uint64_t)lroundf(px * 8.0f) & 0xffff; }   // 1/8 pixel steps
 
+typedef struct {
+    UiFont font;
+    UiWeight weight;
+} TextArg;
+
+// The face of its own that `font` starts with, -1 when it has none (the standard font) or it cannot be read.
+static int own_face(UiFont font, UiWeight weight) {
+    int f = font == UI_FONT_DISPLAY ? UI_FACE_DISPLAY : font != UI_FONT_MENU || g.plain ? -1 :
+            weight == UI_REGULAR ? UI_FACE_MENU : UI_FACE_MENU_BOLD;
+    return f >= 0 && face_load(f) ? f : -1;
+}
+
 static int find_text(uint64_t key, const void *arg, int *face, int *gid) {
+    const TextArg *a = arg;
     uint32_t cp = (uint32_t)(key & 0x1fffff);
-    int first = cp < 0x2e80 ? UI_FACE_STANDARD : -1;
-    if (cp == 0x2026) first = g.ellipsis;
-    for (int k = -1; k < UI_FACES - 1; k++) {
-        int f = k < 0 ? first : g.chain[k];
+    int first = cp < 0x2e80 ? UI_FACE_STANDARD : -1, own = own_face(a->font, a->weight);
+    if (cp == 0x2026) {   // a CJK language's stays at mid height (fonts.md#ui-ellipsis)
+        first = g.ellipsis;
+        if (g.ellipsis != UI_FACE_SC_EXT) own = -1;
+    }
+    for (int k = -2; k < TEXT_FACES; k++) {
+        int f = k == -2 ? own : k < 0 ? first : g.chain[k];
         if (f < 0 || !face_load(f)) continue;
         int id = stbtt_FindGlyphIndex(&g.face[f].info, (int)cp);
         if (id) return *face = f, *gid = id, 1;
     }
-    (void)arg;
     return 0;
 }
 
@@ -305,36 +326,49 @@ static float bold_px(float px, UiWeight w) {
     return px * K[w & 3];
 }
 
-int ui_font_face_of(uint32_t cp) {
+int ui_font_face_of(UiFont font, uint32_t cp) {
+    TextArg a = {font, UI_REGULAR};
     int face, gid;
-    return g.open && find_text(cp, NULL, &face, &gid) ? face : -1;
+    return g.open && find_text(cp, &a, &face, &gid) ? face : -1;
 }
 
-const UiGlyph *ui_glyph(uint32_t cp, float px, UiWeight weight) {
-    uint64_t key = (uint64_t)cp | (uint64_t)(weight & 3) << 21 | size_key(px) << 23 | 1ull << 63;
-    return cached(key, px, bold_px(px, weight), find_text, NULL);
+const UiGlyph *ui_glyph(UiFont font, uint32_t cp, float px, UiWeight weight) {
+    TextArg a = {font, weight};
+    uint64_t key = (uint64_t)cp | (uint64_t)(weight & 3) << 21 | size_key(px) << 23 | (uint64_t)font << 39 | 1ull << 63;
+    return cached(key, px, bold_px(px, weight), find_text, &a);
 }
 
 float ui_kern(const UiGlyph *a, const UiGlyph *b, float px) {
-    if (!a || !b || a->face != b->face || a->face != UI_FACE_STANDARD) return 0;
+    if (!a || !b || a->face != b->face || (a->face != UI_FACE_STANDARD && a->face < UI_FACE_MENU)) return 0;
     stbtt_fontinfo *fi = &g.face[a->face].info;
-    uint64_t key = (uint64_t)a->gid << 16 | b->gid | 1ull << 40, h = hash64(key) & (KERN_SLOTS - 1);
+    uint64_t key = (uint64_t)a->gid << 16 | b->gid | (uint64_t)a->face << 32 | 1ull << 40, h = hash64(key) & (KERN_SLOTS - 1);
     if (g.kern[h].key != key) g.kern[h].key = key, g.kern[h].kern = (int16_t)stbtt_GetGlyphKernAdvance(fi, a->gid, b->gid);
     return (float)g.kern[h].kern * stbtt_ScaleForMappingEmToPixels(fi, px);
 }
 
-float ui_font_ascent(float px) {
-    if (!g.open) return px * 1.069f;
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&g.face[0].info, &asc, &desc, &gap);
-    return (float)asc * stbtt_ScaleForMappingEmToPixels(&g.face[0].info, px);
+// The hhea ascent and descent of the font a text's letters come from, pixels at `px`.
+static void metrics(UiFont font, float px, float *ascent, float *descent) {
+    if (!g.open) {
+        *ascent = px * 1.069f, *descent = px * 0.293f;
+        return;
+    }
+    int own = own_face(font, UI_REGULAR), asc, desc, gap;
+    const stbtt_fontinfo *fi = &g.face[own >= 0 ? own : UI_FACE_STANDARD].info;
+    stbtt_GetFontVMetrics(fi, &asc, &desc, &gap);
+    float scale = stbtt_ScaleForMappingEmToPixels(fi, px);
+    *ascent = (float)asc * scale, *descent = (float)-desc * scale;
 }
 
-float ui_font_descent(float px) {
-    if (!g.open) return px * 0.293f;
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&g.face[0].info, &asc, &desc, &gap);
-    return (float)-desc * stbtt_ScaleForMappingEmToPixels(&g.face[0].info, px);
+float ui_font_ascent(UiFont font, float px) {
+    float a, d;
+    metrics(font, px, &a, &d);
+    return a;
+}
+
+float ui_font_descent(UiFont font, float px) {
+    float a, d;
+    metrics(font, px, &a, &d);
+    return d;
 }
 
 // ---- buttons

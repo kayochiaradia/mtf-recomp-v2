@@ -24,6 +24,8 @@ typedef enum {
     CFG_CAP_DISPLAY_MODES,  // full screen can change the monitor's mode: Windows (the same)
     CFG_CAP_REFLEX_BOOST,   // Reflex available on the current swapchain
     CFG_CAP_DLSS5,          // NGX offers the player's neural rendering model (owner: runtime/gfx/vk, vk_neural.c)
+    CFG_CAP_HIT_VIBRATION,  // the generated code tells of a match's steps (owner: runtime/input, hit_vibration.c)
+    CFG_CAP_DUALSENSE,      // RenHDrum plays a DualSense now (owner: runtime/input, hit_triggers.c)
     CFG_CAP_COUNT
 } CfgCapability;
 extern const char *const CFG_CAPABILITY_NAMES[CFG_CAP_COUNT];   // the table's names, in this order (cfg_table.c)

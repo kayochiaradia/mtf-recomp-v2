@@ -3,8 +3,8 @@
 // Laid out as RenHDrum 0.7.2's ui-guidelines.md section 2 asks: the status and the test first; the card of the
 // controller in use (its family's basic rows, those of its link only); the other controllers' cards, hidden until
 // asked for; the advanced rows, hidden until asked for, with the reset; the credit line. A row that has no effect at
-// the chosen value of the row it depends on is hidden (its `requires`). Texts: ours by RenHDrum's keys (ui.hd.opt.<key>...), the core's English when we
-// have none (a row a newer core adds).
+// the values chosen for the rows it depends on is hidden (in_effect). Texts: ours by RenHDrum's keys
+// (ui.hd.opt.<key>...), the core's English when we have none (a row a newer core adds).
 #include "ui_hd.h"
 
 #include <stdio.h>
@@ -27,6 +27,19 @@ static void push(UiMenu *m, UiItemKind k, int index) {
     if (m->nitems < UI_MAX_ITEMS) m->items[m->nitems++] = (UiItem){(uint8_t)k, (int16_t)index};
 }
 
+// Whether a row has an effect at the values chosen now: every row up its chain of requirements is on. (The speaker's
+// volume needs HD Haptics+, which needs Haptics: with Haptics off neither does anything.) The count bounds a table
+// whose rows would require each other.
+static int in_effect(int i) {
+    HdOption o;
+    for (int left = pad_hd_page_count(); left > 0 && pad_hd_page_option(i, &o); left--) {
+        if (o.requires < 0) return 1;
+        if (!value_of(o.requires)) return 0;
+        i = o.requires;
+    }
+    return 0;
+}
+
 // The rows of one family at one tier: `link` keeps only those for that link (0: any); `all` takes the rows every
 // family shares too (Intensity, Lift weak rumble).
 static void card(UiMenu *m, unsigned fam, int tier, int link, int all) {
@@ -35,7 +48,7 @@ static void card(UiMenu *m, unsigned fam, int tier, int link, int all) {
         if (!pad_hd_page_option(i, &o) || !(o.devices & fam) || o.tier != tier) continue;
         if (!all && (o.devices & ALL_DEVICES) == ALL_DEVICES) continue;
         if (link && o.link && o.link != link) continue;
-        if (o.requires >= 0 && !value_of(o.requires)) continue;   // no effect at the chosen value: hidden
+        if (!in_effect(i)) continue;
         push(m, UI_IT_HD, i);
     }
 }
@@ -88,6 +101,7 @@ void ui_hd_change(UiMenu *m, int index, int dir, uint64_t now) {
         if (o.kind == HD_OPT_BOOL) v = !v;
         else if (o.kind == HD_OPT_CHOICE) v = o.max > o.min ? o.min + ((v - o.min + step) % (o.max - o.min + 1) +
                                                               (o.max - o.min + 1)) % (o.max - o.min + 1) : o.min;
+        else if (!dir) return;   // a slider: the arrows and the mouse on its track
         else v = v + step * (o.step > 0 ? o.step : 1), v = v < o.min ? o.min : v > o.max ? o.max : v;
         pad_hd_page_set(index, v);
     }
@@ -126,6 +140,45 @@ static void choice_text(const HdOption *o, int v, char *out, size_t cap) {
     const char *end = strchr(c, '|');
     snprintf(core, sizeof core, "%.*s", (int)(end ? (size_t)(end - c) : strlen(c)), c);
     snprintf(out, cap, "%s", opt_text(o->key, part, core));
+}
+
+UiHdControl ui_hd_control(const UiMenu *m, int index, int *on, float *at) {
+    int flag = index == UI_HD_OTHERS ? m->hd_others : m->hd_advanced;
+    float place = 0;
+    UiHdControl k = index == UI_HD_OTHERS || index == UI_HD_ADVANCED ? UI_HD_CHECK : UI_HD_ACTION;
+    HdOption o;
+    if (index >= 0 && pad_hd_page_option(index, &o)) {
+        int v = flag = value_of(index);
+        if (o.max > o.min) place = (float)(v - o.min) / (float)(o.max - o.min);
+        k = o.kind == HD_OPT_BOOL ? UI_HD_CHECK : o.kind == HD_OPT_CHOICE ? UI_HD_CHOICE : UI_HD_SLIDER;
+    }
+    if (on) *on = flag;
+    if (at) *at = place;
+    return k;
+}
+
+void ui_hd_slide(int index, float at) {
+    HdOption o;
+    if (index < 0 || !pad_hd_page_option(index, &o) || o.kind != HD_OPT_INT) return;
+    int step = o.step > 0 ? o.step : 1, v = (int)((float)(o.max - o.min) * at + 0.5f);
+    v = o.min + (v + step / 2) / step * step;
+    pad_hd_page_set(index, v > o.max ? o.max : v);
+}
+
+int ui_hd_options(int index, UiOption *out, int cap, int *cur) {
+    HdOption o;
+    *cur = -1;
+    if (index < 0 || !pad_hd_page_option(index, &o) || o.kind != HD_OPT_CHOICE) return 0;
+    int n = o.max - o.min + 1;
+    if (n > UI_MAX_OPTIONS) n = UI_MAX_OPTIONS;
+    for (int i = 0; i < n && i < cap; i++) choice_text(&o, o.min + i, out[i].text, sizeof out[i].text);
+    *cur = value_of(index) - o.min;
+    return n;
+}
+
+void ui_hd_choose(int index, int k) {
+    HdOption o;
+    if (index >= 0 && pad_hd_page_option(index, &o) && k >= 0 && o.min + k <= o.max) pad_hd_page_set(index, o.min + k);
 }
 
 // The bridge's status line in the menu's language: its fixed sentences (renhdrum_recomp_bridge.c rh_status_line)

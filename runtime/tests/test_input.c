@@ -16,6 +16,7 @@
 #include "input/pad_hd.h"
 #include "input/pad_buttons.h"
 #include "input/pad_hd_page.h"
+#include "input/pad_hd_volume.h"
 #include "input/pad_map.h"
 #include "input/rumble.h"
 #include "kernel/kernel.h"
@@ -93,6 +94,12 @@ static int signalled(Cpu *c, uint32_t h) {
 }
 
 // The application's usual set-up: Pro Controller, Handheld, Joy-Cons; No1..No4 and Handheld; activated.
+static const PadDevice *player1(void) {
+    const PadDevice *on[PLAYER_NPADS];
+    npad_player_devices(on);
+    return on[0];
+}
+
 static void app_setup(void) {
     static const uint32_t IDS[] = {0, 1, 2, 3, 0x20};
     hid_npad_set_styles(0x1f);
@@ -691,6 +698,7 @@ static const FamilyCase FAMILY_CASES[] = {
 
 static void t_families(Cpu *c) {
     (void)c;
+    CHECK_EQ(pad_map_hd_families(), HD_SWITCH | HD_DUALSENSE | HD_XBOX);
     int n = (int)(sizeof FAMILY_CASES / sizeof *FAMILY_CASES);
     for (int k = 0; k < n; k++) {
         const FamilyCase *fc = &FAMILY_CASES[k];
@@ -755,6 +763,14 @@ static void t_families(Cpu *c) {
     CHECK(pad_map_hd_engine(&ds) == HD_DUALSENSE && pad_map_hd_engine(&xb) == HD_XBOX && !pad_map_hd_engine(&x360));
     ds.stand_in = 1;
     CHECK_EQ(pad_map_hd_engine(&ds), 0);
+    // nor for another maker's pad SDL types as a Switch Pro or a PS5 controller: the bridge takes the ids alone
+    GpDesc pro = FAMILY_CASES[6].d, pro2 = FAMILY_CASES[7].d, other = pro, ps5 = FAMILY_CASES[5].d;
+    CHECK(pad_map_hd_engine(&pro) == HD_SWITCH && pad_map_hd_engine(&pro2) == HD_SWITCH);
+    other.vendor = 0x20d6, other.product = 0xa711;
+    CHECK(pad_map_family_of(&other)->hd_rumble == HD_SWITCH && !pad_map_hd_engine(&other));
+    CHECK_EQ(pad_map_hd_engine(&ps5), HD_DUALSENSE);
+    ps5.vendor = 0x0f0d, ps5.product = 0x0184;
+    CHECK_EQ(pad_map_hd_engine(&ps5), 0);
     // face buttons by position: an Xbox pad's south button is the Switch's B
     npad_test_reset();
     Synth sy = {.r = {.connected = 1, .battery_percent = -1}};
@@ -926,11 +942,19 @@ static void t_rumble(Cpu *c) {
     npad_test_reset();
 }
 
-// ---- HD rumble's routing (pad_hd.c) through a fake bridge: RenHDrum plays player 1's controller only, and follows it
+// ---- HD rumble's routing (pad_hd.c) through a fake bridge: every player's controller with an engine is RenHDrum's
 typedef struct {
     void *attached[8];
     int nattached, attaches, detaches, refuse, enabled, enables;
+    void *silent;   // attached, but its engine does not run (a DualSense whose audio is not open yet)
+    void *refused;  // this one alone is refused
 } FakeBridge;
+static int fb_active(void *ctx, void *pad) {
+    FakeBridge *b = ctx;
+    for (int k = 0; k < b->nattached; k++)
+        if (b->attached[k] == pad) return pad != b->silent;
+    return 0;
+}
 static void fb_enable(void *ctx, int on) {
     FakeBridge *b = ctx;
     b->enabled = on, b->enables++;
@@ -938,9 +962,10 @@ static void fb_enable(void *ctx, int on) {
 static int fb_attach(void *ctx, void *pad) {
     FakeBridge *b = ctx;
     b->attaches++;
-    if (b->refuse) return 0;
+    if (b->refuse || pad == b->refused) return 0;
+    CHECK(!fb_active(ctx, pad));   // never given twice
     b->attached[b->nattached++] = pad;
-    return 1;
+    return fb_active(ctx, pad);
 }
 static void fb_detach(void *ctx, void *pad) {
     FakeBridge *b = ctx;
@@ -949,16 +974,95 @@ static void fb_detach(void *ctx, void *pad) {
         if (b->attached[k] == pad) b->attached[k] = b->attached[--b->nattached];
 }
 
+// ---- a wired DualSense's volume: a fake system
+static struct { PlatHaptics answer; int finds, holds, releases, there; } fv;   // finds: the outputs a hold raises
+static PlatHaptics fv_hold(char *said, size_t cap) {
+    fv.holds++;
+    snprintf(said, cap, "from 0%%");
+    if (fv.answer == PLAT_HAPTICS_HELD) fv.there = fv.finds;
+    return fv.answer;
+}
+static int fv_held(void) { return fv.there; }
+static void fv_release(void) { fv.releases++, fv.there = 0; }
+
+static void t_hd_volume(Cpu *c) {
+    (void)c;
+    static const HdVolume v = {fv_hold, fv_held, fv_release};
+    uint64_t t = 5000 * MS;
+    pad_hd_volume_pump(t);
+    CHECK_EQ(fv.holds, 0);          // no wired DualSense: nothing is touched
+    pad_hd_volume_start(&v);
+    pad_hd_volume_pump(t);
+    pad_hd_volume_pump(t + 500 * MS);
+    CHECK_EQ(fv.holds, 1);          // not there yet: looked for again after a second
+    fv.answer = PLAT_HAPTICS_HELD, fv.finds = 1;
+    pad_hd_volume_pump(t += 1000 * MS);
+    CHECK_EQ(fv.holds, 2);
+    pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 2);          // held and there
+    fv.there = 0;
+    pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 3);          // gone: looked for again
+    // a second DualSense: its output is looked for though the first is held, and one leaving gives nothing back yet
+    pad_hd_volume_start(&v);
+    fv.answer = PLAT_HAPTICS_NONE;
+    pad_hd_volume_pump(t += 1000 * MS);
+    CHECK_EQ(fv.holds, 4);
+    fv.answer = PLAT_HAPTICS_HELD, fv.finds = 2;
+    pad_hd_volume_pump(t += 1000 * MS);
+    CHECK_EQ(fv.holds, 5);
+    pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 5);
+    pad_hd_volume_stop();
+    CHECK_EQ(fv.releases, 0);
+    pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 5);
+    pad_hd_volume_stop();
+    pad_hd_volume_stop();
+    CHECK_EQ(fv.releases, 1);
+    pad_hd_volume_pump(t += 5000 * MS);
+    CHECK_EQ(fv.holds, 5);
+    // the player's default output: asked once, never released; none at all: 30 tries
+    fv.answer = PLAT_HAPTICS_DEFAULT;
+    pad_hd_volume_start(&v);
+    for (int k = 0; k < 40; k++) pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 6);
+    pad_hd_volume_stop();
+    fv.answer = PLAT_HAPTICS_NONE;
+    pad_hd_volume_start(&v);
+    for (int k = 0; k < 40; k++) pad_hd_volume_pump(t += 2000 * MS);
+    CHECK_EQ(fv.holds, 36);
+    pad_hd_volume_stop();
+    CHECK_EQ(fv.releases, 1);
+}
+
+// What one value for npad No(i + 1) reached: 1 HD rumble on pad k alone, 0 its motors alone, -1 neither or both.
+#define HD_PADS 5
+static int hd_reached(Synth sy[HD_PADS], int i, int k, float amp, uint64_t *t) {
+    int hd[HD_PADS], motors = sy[k].rumbles;
+    for (int o = 0; o < HD_PADS; o++) hd[o] = sy[o].hd;
+    CHECK_EQ(hid_npad_vibrate((uint32_t)i << 8 | 0x3u, &(PadVibration){amp, 160, amp, 320}), 1);
+    npad_tick(*t += 100 * MS);
+    for (int o = 0; o < HD_PADS; o++)
+        if (o != k) CHECK_EQ(sy[o].hd, hd[o]);   // nobody else's controller
+    // (a zero is the motors stopping as RenHDrum takes a controller that was rumbling)
+    int played = sy[k].hd - hd[k], rumbled = sy[k].rumbles > motors && (sy[k].low || sy[k].high);
+    return played == 1 && !rumbled ? 1 : !played && rumbled ? 0 : -1;
+}
+
 static void t_hd_routing(Cpu *c) {
     (void)c;
     npad_test_reset();
     FakeBridge fb = {0};
-    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable});
-    // a DualSense and a Switch Pro Controller (engines), an Xbox 360 pad (none); the pads' handles are the Synths
-    Synth sy[3];
-    PadDevice *d[3];
-    static const int PICK[3] = {4, 6, 0};
-    for (int k = 0; k < 3; k++) {
+    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable,
+                             .active = fb_active});
+    // a DualSense, a DualSense Edge (an engine each), two Switch Pro Controllers (one engine for both), an Xbox 360
+    // pad (none), as players 1 to 5; the pads' handles are the Synths
+    Synth sy[HD_PADS];
+    PadDevice *d[HD_PADS];
+    static const int PICK[HD_PADS] = {4, 5, 6, 6, 0};
+    static const uint32_t IDS[HD_PADS] = {0, 1, 2, 3, 4};
+    for (int k = 0; k < HD_PADS; k++) {
         sy[k] = (Synth){.r = {.connected = 1, .battery_percent = -1}};
         GpSource s = {.ctx = &sy[k], .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
         if (FAMILY_CASES[PICK[k]].hd) s.hd = sy_hd;
@@ -966,81 +1070,128 @@ static void t_hd_routing(Cpu *c) {
         npad_device_add(d[k], NPAD_JOIN_OWN);
         if (s.hd) pad_hd_add(d[k], &sy[k]);
     }
-    app_setup();
-    pad_hd_update();
-    // player 1 holds the DualSense: RenHDrum plays it, nothing else
-    CHECK(pad_hd_driven() == d[0] && fb.nattached == 1 && fb.attached[0] == &sy[0]);
-    CHECK(pad_gamepad_hd(d[0]) && !pad_gamepad_hd(d[1]));
-    PadVibration v = {0.4f, 160, 0.4f, 320};
-    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);   // No1: HD rumble
-    CHECK_EQ(hid_npad_vibrate(0x00000103u, &v), 1);   // No2: the Pro Controller's motors
-    npad_tick(1000 * MS);
-    CHECK(sy[0].hd == 1 && sy[0].rumbles == 0);
-    CHECK(sy[1].hd == 0 && sy[1].rumbles == 1);
-    pad_hd_update();
-    CHECK_EQ(fb.attaches, 1);                        // nothing changed: nothing done
-    // the DualSense goes away: its npad stays empty (the others keep theirs, as on the console), RenHDrum plays nothing
-    npad_device_remove(d[0]);
-    pad_hd_remove(d[0]);
-    CHECK_EQ(fb.detaches, 1);
-    pad_hd_update();
-    CHECK(pad_hd_driven() == NULL && fb.nattached == 0);
-    // the game swaps No1 and No2: the Pro Controller is player 1 and RenHDrum takes it
+    hid_npad_set_styles(0x1f);
+    hid_npad_set_ids(IDS, HD_PADS);
+    hid_npad_activate();
+    uint64_t t = 1000 * MS;
+    pad_hd_update(t);
+    // each player's own values, on RenHDrum or on the motors and never on both; the second Pro is not even offered
+    CHECK(pad_hd_driven() == d[0] && fb.nattached == 3 && fb.attaches == 3);
+    CHECK_EQ(hd_reached(sy, 0, 0, 0.4f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 1, 1, 0.4f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 2, 2, 0.4f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 3, 3, 0.4f, &t), 0);
+    CHECK_EQ(hd_reached(sy, 4, 4, 0.4f, &t), 0);
+    pad_hd_update(t);
+    CHECK_EQ(fb.attaches, 3);                        // nothing changed: nothing done
+    // players 3 and 4 swap: the Pro's engine goes to the one who is player 3 now
+    CHECK_EQ(hid_npad_swap(2, 3), 0);
+    pad_hd_update(t);
+    CHECK(fb.nattached == 3 && !pad_gamepad_hd(d[2]) && pad_gamepad_hd(d[3]));
+    CHECK_EQ(hd_reached(sy, 2, 3, 0.5f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 3, 2, 0.5f, &t), 0);
+    // the two DualSenses swap: each follows its player, no engine moves
+    int attaches = fb.attaches;
     CHECK_EQ(hid_npad_swap(0, 1), 0);
-    pad_hd_update();
-    CHECK(pad_hd_driven() == d[1] && fb.nattached == 1 && fb.attached[0] == &sy[1] && pad_gamepad_hd(d[1]));
-    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);
-    CHECK_EQ(sy[1].hd, 1);
-    // then No1 and No3: player 1 is the Xbox pad, which has no engine; RenHDrum lets the Pro go, back to its motors
-    CHECK_EQ(hid_npad_swap(0, 2), 0);
-    pad_hd_update();
-    CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
-    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // No3 holds the Pro now
-    npad_tick(1060 * MS);
-    CHECK(sy[1].rumbles == 2 && sy[1].hd == 1);
-    // swapped back with a bridge that refuses the controller: it stays on its motors
+    pad_hd_update(t);
+    CHECK(fb.attaches == attaches && pad_hd_driven() == d[1]);
+    CHECK_EQ(hd_reached(sy, 0, 1, 0.6f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 1, 0, 0.6f, &t), 1);
+    // player 3 leaves: the engine is free for the other Pro
+    npad_device_remove(d[3]);
+    pad_hd_remove(d[3]);
+    pad_hd_update(t);
+    CHECK(fb.nattached == 3 && pad_gamepad_hd(d[2]));
+    CHECK_EQ(hd_reached(sy, 3, 2, 0.7f, &t), 1);
+    // it joins again, on No3, the lowest free one: it takes the engine back
+    npad_device_add(d[3], NPAD_JOIN_OWN);
+    pad_hd_add(d[3], &sy[3]);
+    pad_hd_update(t);
+    CHECK(fb.nattached == 3 && pad_gamepad_hd(d[3]) && !pad_gamepad_hd(d[2]));
+    // a DualSense whose engine stops by itself goes to its motors within half a second, and back when it runs again
+    fb.silent = &sy[0];
+    pad_hd_update(t += 500 * MS);
+    CHECK_EQ(hd_reached(sy, 1, 0, 0.8f, &t), 0);
+    CHECK_EQ(hd_reached(sy, 0, 1, 0.8f, &t), 1);
+    fb.silent = NULL;
+    pad_hd_update(t += 500 * MS);
+    CHECK_EQ(hd_reached(sy, 1, 0, 0.9f, &t), 1);
+    // an option changed: asked at the next round, not half a second later
+    pad_hd_update(t);
+    fb.silent = &sy[0], pad_hd_recheck();
+    pad_hd_update(t);
+    CHECK(!pad_gamepad_hd(d[0]));
+    fb.silent = NULL, pad_hd_recheck();
+    pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[0]));
+    // a bridge that refuses a controller leaves it on its motors
     fb.refuse = 1;
-    CHECK_EQ(hid_npad_swap(0, 2), 0);
-    pad_hd_update();
-    CHECK(pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_swap(2, 3), 0);
+    pad_hd_update(t);
+    CHECK(!pad_gamepad_hd(d[2]) && !pad_gamepad_hd(d[3]) && fb.nattached == 2);
+    CHECK_EQ(hd_reached(sy, 2, 2, 0.4f, &t), 0);
     fb.refuse = 0;
-    // taken at the next change of player 1; the bridge stopping (at exit) lets it go
-    CHECK_EQ(hid_npad_swap(0, 2), 0);
-    CHECK_EQ(hid_npad_swap(0, 2), 0);
-    pad_hd_update();
-    CHECK(pad_hd_driven() == d[1]);
-    // the switches, live: hd-rumble off lets the controller go and turns the bridge off (its motors play), on takes it
-    // again; vibration off also silences every controller at once (its motors at the next round, RenHDrum's sink a
-    // neutral value) and lets nothing through
+    CHECK_EQ(hid_npad_swap(2, 3), 0);
+    pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[3]) && fb.nattached == 3);
+    // the engine is only held by a controller the bridge plays: player 3's Pro refused, player 4's gets it, and nothing
+    // is asked again each round; when an option changes the first one is offered again
+    fb.refused = &sy[3];
+    CHECK_EQ(hid_npad_swap(2, 3), 0);
+    pad_hd_update(t);
+    CHECK_EQ(hid_npad_swap(2, 3), 0);
+    pad_hd_update(t);
+    CHECK(!pad_gamepad_hd(d[3]) && pad_gamepad_hd(d[2]) && fb.nattached == 3);
+    CHECK_EQ(hd_reached(sy, 3, 2, 0.6f, &t), 1);
+    CHECK_EQ(hd_reached(sy, 2, 3, 0.6f, &t), 0);
+    pad_hd_update(t);
+    attaches = fb.attaches;
+    pad_hd_update(t += 500 * MS);
+    CHECK(fb.attaches == attaches && pad_gamepad_hd(d[2]));
+    fb.refused = NULL, pad_hd_recheck();
+    pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[3]) && !pad_gamepad_hd(d[2]) && fb.nattached == 3);
+    // a value the bridge did not take: asked at the next round, not half a second later. The DualSense's motors play;
+    // the Pro's engine goes to the other Pro
+    fb.silent = &sy[0];
+    pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[0]));   // not known yet
+    pad_hd_dropped();
+    pad_hd_update(t);
+    CHECK(!pad_gamepad_hd(d[0]) && pad_gamepad_hd(d[1]));
+    fb.silent = &sy[3], pad_hd_dropped();
+    pad_hd_update(t), pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[0]) && !pad_gamepad_hd(d[3]) && pad_gamepad_hd(d[2]));
+    fb.silent = NULL, pad_hd_recheck();
+    pad_hd_update(t);
+    CHECK(pad_gamepad_hd(d[3]) && fb.nattached == 3);
+    // the switches, live: hd-rumble off lets every controller go and turns the bridge off (their motors play), on
+    // takes them again; vibration off also silences every controller at once (its motors at the next round, RenHDrum's
+    // sink a neutral value) and lets nothing through
     CHECK_EQ(fb.enabled, 0);   // never called: the bridge was started on (the run sets it before rh_load)
     cfg_set("hd-rumble", "0", "self-test");
-    pad_hd_update();
-    CHECK(fb.enables == 1 && !fb.enabled && pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]) && fb.nattached == 0);
-    int rumbles = sy[1].rumbles;
-    CHECK_EQ(hid_npad_vibrate(0x00000003u, &(PadVibration){0.6f, 160, 0, 320}), 1);
-    npad_tick(1100 * MS);
-    CHECK_EQ(sy[1].rumbles, rumbles + 1);   // on its motors
+    pad_hd_update(t);
+    CHECK(fb.enables == 1 && !fb.enabled && pad_hd_driven() == NULL && fb.nattached == 0);
+    for (int k = 0; k < HD_PADS; k++) CHECK(!pad_gamepad_hd(d[k]));
+    CHECK_EQ(hd_reached(sy, 0, 1, 0.3f, &t), 0);
     cfg_set("hd-rumble", "1", "self-test");
-    pad_hd_update();
-    CHECK(fb.enables == 2 && fb.enabled && pad_hd_driven() == d[1] && pad_gamepad_hd(d[1]));
-    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // the Xbox pad on No3 rumbles
-    npad_tick(1200 * MS);
-    CHECK(sy[2].rumbles == 1 && sy[2].low > 0);
-    int hd = sy[1].hd;
+    pad_hd_update(t);
+    CHECK(fb.enables == 2 && fb.enabled && fb.nattached == 3 && pad_gamepad_hd(d[1]));
+    CHECK_EQ(hd_reached(sy, 4, 4, 0.5f, &t), 0);
+    int hd0 = sy[0].hd, hd1 = sy[1].hd;
     cfg_set("vibration", "0", "self-test");
-    CHECK_EQ(sy[1].hd, hd + 2);                       // RenHDrum's sink: the neutral value on both sides
-    npad_tick(1204 * MS);
-    CHECK(sy[2].rumbles == 2 && sy[2].low == 0 && sy[2].high == 0);   // the motors stopped at the next round
-    pad_hd_update();
+    CHECK(sy[0].hd == hd0 + 2 && sy[1].hd == hd1 + 2);   // RenHDrum's sink: the neutral value on both sides
+    npad_tick(t += 4 * MS);
+    CHECK(sy[4].low == 0 && sy[4].high == 0);            // the motors stopped at the next round
+    pad_hd_update(t);
     CHECK(!fb.enabled && pad_hd_driven() == NULL);
-    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 0);   // held back
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &(PadVibration){0.4f, 160, 0.4f, 320}), 0);   // held back
     cfg_set("vibration", "1", "self-test");
-    pad_hd_update();
-    CHECK(fb.enabled && fb.enables == 4 && pad_hd_driven() == d[1]);
-    pad_hd_stop();
+    pad_hd_update(t);
+    CHECK(fb.enabled && fb.enables == 4 && fb.nattached == 3);
+    pad_hd_stop();   // the bridge stopping (at exit) lets them go
     CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
-    for (int k = 1; k < 3; k++) npad_device_remove(d[k]);
-    for (int k = 0; k < 3; k++) pad_gamepad_free(d[k]);
+    for (int k = 0; k < HD_PADS; k++) npad_device_remove(d[k]), pad_gamepad_free(d[k]);
     npad_test_reset();
 }
 
@@ -1053,11 +1204,20 @@ static const HdOption FAKE_OPTS[] = {
     {"dualsense_hd_triggers", "HD Triggers", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 2, HD_OPT_NEEDS_GAME_LAYER},
     {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, 2, 0},
     {"dualsense_game_sounds", "Game sounds", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 2, HD_OPT_NEEDS_GAME_AUDIO},
-    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 63, 1, 0, -1, 0},   // all: DualShock 4, Flydigi too
+    {"dualsense_hd_haptics", "HD Haptics+", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 2, 0},
+    {"old_strength", "An older row", "", "", HD_OPT_INT, 0, 3, 1, 3, 2, 0, 0, -1, HD_OPT_LEGACY},
+    {"ds4_enabled", "HD Rumble on DualShock 4", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 16, 0, 0, -1, 0},
+    {"xbox_reactive_triggers", "Reactive triggers", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 4, 0, 0, -1, 0},
+    {"trigger_strength", "Trigger strength", "", "", HD_OPT_INT, 0, 125, 25, 100, 2 | 4 | 32, 0, 0, -1, 0},
+    {"trigger_sensitivity", "Trigger sensitivity", "", "Low|Normal|High", HD_OPT_CHOICE, 0, 2, 1, 1, 2 | 4 | 32, 1, 0, 11, 0},
+    {"dualsense_game_sounds_volume", "Speaker volume", "", "", HD_OPT_INT, 0, 200, 10, 100, 2, 0, 0, 5, HD_OPT_NEEDS_GAME_AUDIO},
+    {"dualsense_speaker_taps", "Speaker taps", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 7, 0},
+    {"dualsense_speaker_taps_volume", "Taps volume", "", "", HD_OPT_INT, 0, 100, 10, 60, 2, 0, 0, 14, 0},
 };
 #define FAKE_N ((int)(sizeof FAKE_OPTS / sizeof *FAKE_OPTS))
 typedef struct {
-    int value[FAKE_N], sets, resets;
+    int value[FAKE_N], sets, resets, tests;
 } FakeOpts;
 static int fo_find(const char *key) {
     for (int i = 0; i < FAKE_N; i++)
@@ -1096,33 +1256,62 @@ static int fo_demo(void *ctx, uint32_t t, PadVibration *l, PadVibration *r) {   
     return t < 450;
 }
 
+static void fo_test(void *ctx) { ((FakeOpts *)ctx)->tests++; }
+
 static void t_hd_page(Cpu *c) {
     (void)c;
     npad_test_reset();
     FakeOpts fo = {0};
     for (int i = 0; i < FAKE_N; i++) fo.value[i] = FAKE_OPTS[i].def;
-    pad_hd_page_start(&(HdOptionsSource){.ctx = &fo, .count = fo_count, .at = fo_at, .get = fo_get, .set = fo_set,
-                                         .reset = fo_reset, .status = fo_status, .demo = fo_demo, .version = 0x000702});
-    // shown: everything but the host's own switch and the rows needing a game layer or the game's sounds
-    CHECK_EQ(pad_hd_page_count(), 4);
+    HdOptionsSource src = {.ctx = &fo, .count = fo_count, .at = fo_at, .get = fo_get, .set = fo_set,
+                           .reset = fo_reset, .status = fo_status, .demo = fo_demo, .test = fo_test,
+                           .version = 0x000901};
+    // a player's renhdrum.ini is there: HD Haptics+ on stays on; only the speaker's own clicks go off, and the game's
+    // sounds on
+    const int plus = fo_find("dualsense_hd_haptics"), taps = fo_find("dualsense_speaker_taps");
+    const int sounds = fo_find("dualsense_game_sounds");
+    fo.value[sounds] = 0;
+    pad_hd_page_start(&src);
+    CHECK(fo.sets == 2 && fo.value[plus] == 1 && !fo.value[taps] && fo.value[sounds] == 1);
+    pad_hd_page_stop();
+    // the first run: this game's defaults are written, and only those
+    src.fresh = 1, fo.sets = 0, fo.value[taps] = 1;
+    pad_hd_page_start(&src);
+    CHECK(fo.sets == 2 && fo.value[plus] == 0 && !fo.value[taps]);
+    // shown: everything but the host's own switch, the rows needing a game layer or the game's sounds, a replaced row,
+    // a row of a family RenHDrum gets no controller of, and the reactive triggers
+    CHECK_EQ(pad_hd_page_count(), 8);
     CHECK(pad_hd_page_index("enable_hd_rumble") < 0 && pad_hd_page_index("dualsense_hd_triggers") < 0 &&
-          pad_hd_page_index("dualsense_game_sounds") < 0);
+          pad_hd_page_index("dualsense_game_sounds") < 0 && pad_hd_page_index("dualsense_speaker_taps") < 0 &&
+          pad_hd_page_index("dualsense_speaker_taps_volume") < 0 && pad_hd_page_index("old_strength") < 0 &&
+          pad_hd_page_index("ds4_enabled") < 0 && pad_hd_page_index("xbox_reactive_triggers") < 0);
     int hap = pad_hd_page_index("dualsense_haptics"), vol = pad_hd_page_index("dualsense_volume");
     HdOption o;
     CHECK(pad_hd_page_option(vol, &o) && o.requires == hap);   // its requirement as a shown index
-    CHECK(pad_hd_page_version() == 0x000702);
+    // this game's choices: HD Haptics+ off by default; the triggers' rows the DualSense's alone, under it
+    int hdp = pad_hd_page_index("dualsense_hd_haptics"), str = pad_hd_page_index("trigger_strength");
+    CHECK(pad_hd_page_option(hdp, &o) && o.def == 0 && o.requires == hap);
+    CHECK(pad_hd_page_option(str, &o) && o.devices == HD_DUALSENSE && o.requires == hdp && o.def == 100);
+    CHECK(pad_hd_page_option(pad_hd_page_index("trigger_sensitivity"), &o) && o.devices == HD_DUALSENSE &&
+          o.requires == str);
+    CHECK(pad_hd_page_option(pad_hd_page_index("dualsense_game_sounds_volume"), &o) && o.requires == hdp);   // the hits' sounds
+    CHECK(pad_hd_page_version() == 0x000901);
     char status[96];
     pad_hd_page_status(status, sizeof status);
     CHECK(!strcmp(status, "Connected: DualSense (USB), HD Rumble"));
     // a change waits for the gamepads thread's round; the core clamps it
     int v = 0;
     pad_hd_page_set(vol, 5);
-    CHECK(pad_hd_page_get(vol, &v) && v == 100 && fo.sets == 0);
+    CHECK(pad_hd_page_get(vol, &v) && v == 100 && fo.sets == 2);
     pad_hd_page_pump(1000 * MS);
-    CHECK(pad_hd_page_get(vol, &v) && v == 10 && fo.sets == 1);
+    CHECK(pad_hd_page_get(vol, &v) && v == 10 && fo.sets == 3);
+    // the player turns HD Haptics+ on; the reset goes back to RenHDrum's values and this game's own default
+    pad_hd_page_set(hdp, 1);
+    pad_hd_page_pump(1001 * MS);
+    CHECK(fo.value[plus] == 1);
     pad_hd_page_reset();
     pad_hd_page_pump(1002 * MS);
-    CHECK(fo.resets == 1 && pad_hd_page_get(vol, &v) && v == 100);
+    CHECK(fo.resets == 1 && pad_hd_page_get(vol, &v) && v == 100 && fo.value[plus] == 0 && !fo.value[taps]);
     // the controller in use: the one RenHDrum plays (a DualSense by cable), as of the last round
     FakeBridge fb = {0};
     pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable});
@@ -1133,7 +1322,7 @@ static void t_hd_page(Cpu *c) {
     pad_hd_add(d, &sy);
     app_setup();
     npad_tick(1004 * MS);   // its reading: wired
-    pad_hd_update();
+    pad_hd_update(1004 * MS);
     unsigned fam;
     int link;
     CHECK(!pad_hd_page_in_use(&fam, &link));   // not until the page's round
@@ -1144,6 +1333,7 @@ static void t_hd_page(Cpu *c) {
     int hd0 = sy.hd;
     pad_hd_page_pump(2000 * MS);   // t 0: the left tap
     CHECK(sy.hd == hd0 + 2 && sy.hd_side == 1);
+    CHECK_EQ(fo.tests, 1);         // and the triggers' own pulse, asked for once
     pad_hd_page_pump(2500 * MS);   // t 500: the end, the neutral value
     CHECK_EQ(sy.hd, hd0 + 4);
     pad_hd_page_pump(2600 * MS);
@@ -1541,7 +1731,7 @@ static void t_look(Cpu *c) {
     plat_key_set(PLAT_KEY_ENTER, 1);
     npad_tick(9 * MS);
     CHECK_EQ(calls, 3);
-    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0) && npad_player1_device() == d);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0) && player1() == d);
     sy.r.raw.buttons = 1u << GP_SOUTH;
     npad_tick(10 * MS);   // both held: the last one pressed
     npad_tick(10 * MS + MS / 2);
@@ -1813,7 +2003,7 @@ static void t_order(Cpu *c) {
     CHECK_EQ(state[3].player, 1);
     CHECK_EQ(state[3].vibrations, 2);
     CHECK_EQ(state[0].vibrations, 2);
-    CHECK(npad_player1_device() == pads[3]);
+    CHECK(player1() == pads[3]);
     npad_tick(4 * MS);
     Common e;
     CHECK(newest(0, 0x28, &e) && e.buttons == PAD_A);
@@ -1985,6 +2175,7 @@ const SelfTest st_input[] = {
     {"input-families", NULL, t_families},
     {"input-rumble", NULL, t_rumble},
     {"input-hd-routing", NULL, t_hd_routing},
+    {"input-hd-volume", NULL, t_hd_volume},
     {"input-hd-page", NULL, t_hd_page},
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},

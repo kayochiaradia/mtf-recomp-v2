@@ -21,7 +21,7 @@
 #include "log.h"
 #include "platform/platform.h"
 
-#define MAX_WATCH 64
+#define MAX_WATCH 96
 #define MAX_CHECK 16
 #define MAX_FILE (1u << 20)   // a settings file is a few hundred bytes; past this it is not one
 
@@ -46,6 +46,7 @@ struct CfgStore {
     Slot *slot;
     char path[1024];
     int fxaa_arg_last;   // when both AA methods are enabled on the command line, its last switch wins
+    int unsaved;         // the last save failed (the menu says so)
     int no_write;        // the file is there but could not be read: it is not replaced this run
     Kept *kept;
     int nkept, capkept;
@@ -615,6 +616,7 @@ static void compose(const CfgStore *s, CfgText *t) {
 // Under the lock. doc: docs/dev/reference/settings.md#saving
 static void save(CfgStore *s) {
     if (!s->path[0]) return;
+    s->unsaved = 1;
     if (s->no_write) {
         rt_say("cfg: %s was not readable at the start: the change is not saved", s->path);
         return;
@@ -631,6 +633,7 @@ static void save(CfgStore *s) {
     if (t.failed) rt_say("cfg: out of memory writing %s: the change is not saved", s->path);
     else if (!plat_file_replace(s->path, t.p, t.n))
         rt_say("cfg: %s cannot be written (a full disk, or no permission?): the change holds for this run only", s->path);
+    else s->unsaved = 0;
     cfg_text_free(&t);
 }
 
@@ -682,6 +685,13 @@ static int choose_locked(CfgStore *s, int i, const char *value, Change *change, 
 }
 
 // doc: docs/dev/reference/settings.md#changing-a-setting
+int cfg_store_unsaved(CfgStore *s) {
+    plat_mutex_lock(&s->lock);
+    int unsaved = s->unsaved;
+    plat_mutex_unlock(&s->lock);
+    return unsaved;
+}
+
 int cfg_store_choose(CfgStore *s, int i, const char *value) {
     const CfgOption *o = &s->t->options[i];
     if (o->row < 0) return 0;

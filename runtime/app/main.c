@@ -12,6 +12,7 @@
 
 #include "audio/adsp.h"
 #include "audio/sound_group.h"
+#include "audio/sound_start.h"
 #include "audio/volume.h"
 #include "base/cfg.h"
 #include "base/cpu_account.h"
@@ -32,6 +33,7 @@
 #include "fnprof.h"
 #include "frames.h"
 #include "prepare.h"
+#include "speaker.h"
 #include "fs/save_store.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
@@ -48,6 +50,7 @@
 #include "nvn/nvn_probe.h"
 #include "override/overrides.h"
 #include "input/input.h"
+#include "input/match_events.h"
 #include "platform/platform.h"
 #include "services/aud_server.h"
 #include "services/services.h"
@@ -57,6 +60,7 @@
 #include "video/video.h"
 
 int selftest_main(const char *only);   // runtime/tests/selftest.c
+int selftest_alone(void);
 
 static Folders g_folders;   // where the run is: a checkout, an installation (base/folders.h)
 #if defined(_WIN32)
@@ -156,6 +160,7 @@ static void on_exit_report(int code) {
         adsp_report();
         video_report();
         input_stop();
+        sound_start_report();
         frame_link_finish();
         draw_skip_finish();
         kern_dump_threads();
@@ -409,6 +414,7 @@ int mtf_main(int argc, char **argv) {
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
     plat_stack_hook(on_stack_wait);
     kern_set_exit_hook(on_exit_report);
+    if (selftest && !selftest_alone()) return 2;   // before the watchdog: the wait is not the tests' time
     watchdog_start((uint64_t)cfg_int("timeout"), (uint64_t)cfg_int("hang"));
     if (cfg_bool("fnprof")) fnprof_enable();
     if (selftest) {
@@ -524,6 +530,9 @@ int mtf_main(int argc, char **argv) {
     video_register();
     vpool_set_write_hook(nvn_host_wrote);   // decoded pictures: the graphics back end refreshes what a pool holds
     audsrv_register();
+    match_events_set_net(services_net_session_active);
+    match_events_set_sites(g->match_step_sites);   // before the menu, whose rows for the hits' vibration ask
+    speaker_wire();
     input_start();
     start_menu(argc, argv, g->version);
     nvn_front_register();

@@ -4,7 +4,8 @@
 // the game's default, R restores the tab, Q / E or Tab (Shift+Tab) change tabs, F1 closes. Controllers (the Switch's
 // buttons, as the face-buttons setting maps them): the d-pad or the left stick, A, B, X default, Y restore the tab,
 // L / ZL and R / ZR change tabs, Plus and Minus together close. Mouse: pointing focuses, a click selects (on a value's
-// arrows: steps it), dragging moves a slider, the wheel scrolls, the right button goes back.
+// arrows: steps it; on the value: lists its values), dragging moves a slider, the wheel scrolls, the right button goes
+// back.
 #include "ui_input.h"
 
 #include <string.h>
@@ -37,23 +38,29 @@ static unsigned dirs(const UiDevices *d) {
     return m;
 }
 
+// The controller the keyboard plays as: its keys reach the menu by themselves (keys), so its buttons are not read again.
+static int is_keyboard(const UiPad *p) { return p->family && !strcmp(p->family, PAD_FAMILY_KEYBOARD); }
+
 void ui_input_reset(UiInput *in, const UiDevices *now) {
     in->last = *now;
     in->last.mouse.wheel = 0;
     memset(in->repeat_at, 0, sizeof in->repeat_at);
     in->dragging = -1;
+    in->used = UI_USED_KEYBOARD;
+    for (int i = 0; i < UI_PADS; i++)
+        if (now->pad[i].connected && now->pad[i].buttons && !is_keyboard(&now->pad[i])) in->used = UI_USED_PAD, in->pad_family = now->pad[i].family;
     in->started = 1;
 }
 
-// Which device was used last: a key or the mouse, or a controller whose buttons changed.
+// Which device was used last: a key, the mouse, or a controller whose buttons changed.
 static void note_used(UiInput *in, const UiDevices *now) {
     for (int k = 1; k < PLAT_KEY_COUNT; k++)
         if (now->key[k] && !in->last.key[k]) in->used = UI_USED_KEYBOARD;
     if (now->mouse.x != in->last.mouse.x || now->mouse.y != in->last.mouse.y || now->mouse.buttons)
-        if (now->mouse.inside) in->used = UI_USED_KEYBOARD;
+        if (now->mouse.inside) in->used = UI_USED_MOUSE;
     for (int i = 0; i < UI_PADS; i++) {
         const UiPad *p = &now->pad[i];
-        if (p->connected && (p->buttons & ~in->last.pad[i].buttons))
+        if (p->connected && !is_keyboard(p) && (p->buttons & ~in->last.pad[i].buttons))
             in->used = UI_USED_PAD, in->pad_family = p->family;
     }
 }
@@ -99,7 +106,7 @@ static void keys(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct
 static void captured(const UiInput *in, const UiDevices *now, UiAct *out, int *n, int cap) {
     for (int i = 0; i < UI_PADS; i++) {
         const UiPad *p = &now->pad[i], *was = &in->last.pad[i];
-        if (!p->connected || (p->family && !strcmp(p->family, PAD_FAMILY_KEYBOARD))) continue;
+        if (!p->connected || is_keyboard(p)) continue;
         uint64_t down = p->buttons & ~(was->connected ? was->buttons : 0) & 0xffff;
         if (!down) continue;
         push(out, n, cap, UI_ACT_BUTTON, __builtin_ctzll(down), 0);
@@ -110,7 +117,7 @@ static void captured(const UiInput *in, const UiDevices *now, UiAct *out, int *n
 static void pads(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out, int *n, int cap) {
     uint64_t down = 0, both = PAD_PLUS | PAD_MINUS;
     for (int i = 0; i < UI_PADS; i++) {
-        if (!now->pad[i].connected) continue;
+        if (!now->pad[i].connected || is_keyboard(&now->pad[i])) continue;
         uint64_t held = now->pad[i].buttons, was = in->last.pad[i].connected ? in->last.pad[i].buttons : 0;
         if ((held & both) == both && (was & both) != both) {
             push(out, n, cap, UI_ACT_CLOSE, 0, 0);
@@ -161,7 +168,8 @@ static void mouse(UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out
         return;
     }
     if (!h) return;
-    if (moved && !pressed && h->kind != UI_HIT_TAB && h->kind != UI_HIT_ANSWER) push(out, n, cap, UI_ACT_POINT, h->arg, 0);
+    if (moved && !pressed && h->kind == UI_HIT_OPTION) push(out, n, cap, UI_ACT_OPTION_POINT, h->arg, 0);
+    else if (moved && !pressed && h->kind <= UI_HIT_SLIDER) push(out, n, cap, UI_ACT_POINT, h->arg, 0);
     if (!pressed) return;
     switch (h->kind) {
     case UI_HIT_ITEM: push(out, n, cap, UI_ACT_CLICK, h->arg, 0); break;
@@ -172,6 +180,7 @@ static void mouse(UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out
         push(out, n, cap, UI_ACT_SLIDE, h->arg, slider_at(h, x));
         break;
     case UI_HIT_TAB: push(out, n, cap, UI_ACT_TAB, h->arg, 0); break;
+    case UI_HIT_OPTION: push(out, n, cap, UI_ACT_OPTION, h->arg, 0); break;
     case UI_HIT_ANSWER: push(out, n, cap, UI_ACT_ANSWER, h->arg, 0); break;
     default: push(out, n, cap, UI_ACT_BACK, 0, 0); break;
     }

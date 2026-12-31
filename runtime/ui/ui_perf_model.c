@@ -181,6 +181,7 @@ static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) 
         for (int i = 0; i < FRAME_PARTS; i++) part[i] += f->parts.part_us[i];
         for (int i = 0; i < REPLAY_PARTS; i++) replay[i] += f->parts.replay_us[i];
     }
+    s->room = src->room(&s->ping_ms, &s->stalled);
     s->have_parts = nparts > 0;
     for (int i = 0; i < FRAME_PARTS; i++) s->part_ms[i] = nparts ? (float)(part[i] / nparts / 1e3) : -1.0f;
     for (int i = 0; i < REPLAY_PARTS; i++) s->replay_ms[i] = nparts ? (float)(replay[i] / nparts / 1e3) : -1.0f;

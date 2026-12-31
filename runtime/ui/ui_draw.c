@@ -157,8 +157,18 @@ enum { MAX_POINTS = 256 };
 
 // A convex polygon of pixel points: the solid part, then a fringe `fringe` pixels wide fading to nothing. A fringe of
 // one pixel or less straddles the edge (anti-aliasing); a wider one lies outside it (a glow).
-static void convex_px(UiList *l, const float *p, int n, uint32_t rgba, float fringe) {
-    if (n < 3 || n > MAX_POINTS) return;
+static void convex_px(UiList *l, const float *points, int count, uint32_t rgba, float fringe) {
+    if (count < 3 || count > MAX_POINTS) return;
+    // a point on the one before it is dropped (two arcs that meet, in a bar with round ends): the edge between them has
+    // no direction, and its corner would fold over the shape
+    float p[2 * MAX_POINTS];
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const float *q = &points[2 * i], *was = n ? &p[2 * (n - 1)] : &points[2 * (count - 1)];
+        if (fabsf(q[0] - was[0]) + fabsf(q[1] - was[1]) < 0.01f) continue;
+        p[2 * n] = q[0], p[2 * n + 1] = q[1], n++;
+    }
+    if (n < 3) return;
     float area = 0;
     for (int i = 0; i < n; i++) {
         int j = (i + 1) % n;
@@ -202,25 +212,109 @@ void ui_convex(UiList *l, const float *xy, int n, uint32_t rgba, float fringe) {
     convex_px(l, p, n, rgba, fringe);
 }
 
-// The points of a rounded rectangle in pixels (corners of `rad` pixels, clockwise from the top-left arc); their count.
-static int round_points(float x0, float y0, float x1, float y1, float rad, float *p) {
+// A contour of a rounded rectangle: its points (pixels, clockwise from the top-left arc) and the outward direction at
+// each. Contours made with the same `steps` have their points in step, so two of them make a ring.
+typedef struct {
+    float p[2 * MAX_POINTS], dir[2 * MAX_POINTS];
+    int n;
+} Contour;
+
+static int arc_steps(float rad) { return rad < 1 ? 1 : rad > 16 ? 8 : (int)(rad / 2) + 1; }
+
+static void contour(Contour *c, float x0, float y0, float x1, float y1, const float radius[4], int steps) {
     float half = (x1 - x0 < y1 - y0 ? x1 - x0 : y1 - y0) * 0.5f;
-    if (rad > half) rad = half;
-    int k = rad < 1 ? 1 : rad > 16 ? 8 : (int)(rad / 2) + 1, n = 0;
-    const float cx[4] = {x0 + rad, x1 - rad, x1 - rad, x0 + rad}, cy[4] = {y0 + rad, y0 + rad, y1 - rad, y1 - rad};
-    for (int c = 0; c < 4; c++)
-        for (int i = 0; i <= k; i++) {
-            float a = UI_PI * (1.0f + 0.5f * (float)c + 0.5f * (float)i / (float)k);
-            p[2 * n] = cx[c] + cosf(a) * rad, p[2 * n + 1] = cy[c] + sinf(a) * rad, n++;
+    c->n = 0;
+    for (int k = 0; k < 4; k++) {
+        float rad = radius[k] > half ? half : radius[k];
+        float cx = k == 0 || k == 3 ? x0 + rad : x1 - rad, cy = k < 2 ? y0 + rad : y1 - rad;
+        for (int i = 0; i <= steps; i++, c->n++) {
+            float a = UI_PI * (1.0f + 0.5f * (float)k + 0.5f * (float)i / (float)steps);
+            float dx = cosf(a), dy = sinf(a);
+            c->dir[2 * c->n] = dx, c->dir[2 * c->n + 1] = dy;
+            c->p[2 * c->n] = cx + dx * rad, c->p[2 * c->n + 1] = cy + dy * rad;
         }
-    return n;
+    }
+}
+
+// Joins rings of n vertices each, `rings` of them one after another from vertex `first`, into a closed strip.
+static void stitch(UiList *l, uint32_t first, uint32_t n, uint32_t rings) {
+    for (uint32_t r = 0; r + 1 < rings; r++)
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t j = (i + 1) % n, a = first + r * n + i, b = first + r * n + j;
+            tri(l, a, b, b + n), tri(l, a, b + n, a + n);
+        }
+}
+
+static void px_rect(const UiList *l, UiRect r, float out[4]) {
+    out[0] = ui_to_px_x(l, r.x), out[1] = ui_to_px_y(l, r.y);
+    out[2] = ui_to_px_x(l, r.x + r.w), out[3] = ui_to_px_y(l, r.y + r.h);
+}
+
+void ui_round_rect4(UiList *l, UiRect r, const float radius[4], uint32_t rgba) {
+    float b[4], rad[4], most = 0;
+    if (r.w <= 0 || r.h <= 0) return;
+    px_rect(l, r, b);
+    for (int k = 0; k < 4; k++) rad[k] = ui_px(l, radius[k]), most = rad[k] > most ? rad[k] : most;
+    Contour c;
+    contour(&c, b[0], b[1], b[2], b[3], rad, arc_steps(most));
+    convex_px(l, c.p, c.n, rgba, 1.0f);
 }
 
 void ui_round_rect(UiList *l, UiRect r, float radius, uint32_t rgba) {
-    float p[2 * MAX_POINTS];
-    int n = round_points(ui_to_px_x(l, r.x), ui_to_px_y(l, r.y), ui_to_px_x(l, r.x + r.w), ui_to_px_y(l, r.y + r.h),
-                         ui_px(l, radius), p);
-    convex_px(l, p, n, rgba, 1.0f);
+    ui_round_rect4(l, r, (const float[4]){radius, radius, radius, radius}, rgba);
+}
+
+void ui_round_border(UiList *l, UiRect r, float radius, float width, uint32_t rgba) {
+    float b[4], rad = ui_px(l, radius), w = ui_px(l, width);
+    if (r.w <= 0 || r.h <= 0 || !(rgba >> 24)) return;
+    px_rect(l, r, b);
+    if (w < 1.0f) w = 1.0f;
+    float in = rad > w ? rad - w : 0;
+    Contour o, i;
+    contour(&o, b[0], b[1], b[2], b[3], (const float[4]){rad, rad, rad, rad}, arc_steps(rad));
+    contour(&i, b[0] + w, b[1] + w, b[2] - w, b[3] - w, (const float[4]){in, in, in, in}, arc_steps(rad));
+    uint32_t n = (uint32_t)o.n, clear = rgba & 0xffffffu;
+    int64_t at = reserve(l, 4 * n, 18 * n, OV_TEX_ATLAS);
+    if (at < 0) return;
+    static const float OFF[4] = {0.5f, -0.5f, 0.5f, -0.5f};   // soft, solid (the outer edge), solid, soft (the inner)
+    for (int k = 0; k < 4; k++) {
+        const Contour *c = k < 2 ? &o : &i;
+        for (uint32_t v = 0; v < n; v++)
+            vtx(l, c->p[2 * v] + c->dir[2 * v] * OFF[k], c->p[2 * v + 1] + c->dir[2 * v + 1] * OFF[k], UI_WHITE_UV,
+                UI_WHITE_UV, k == 0 || k == 3 ? clear : rgba);
+    }
+    stitch(l, (uint32_t)at, n, 4);
+}
+
+// How far (x, y) is outside a rounded rectangle (negative inside), pixels.
+static float outside(const float b[4], float rad, float x, float y) {
+    float qx = fabsf(x - (b[0] + b[2]) * 0.5f) - (b[2] - b[0]) * 0.5f + rad;
+    float qy = fabsf(y - (b[1] + b[3]) * 0.5f) - (b[3] - b[1]) * 0.5f + rad;
+    float ax = qx > 0 ? qx : 0, ay = qy > 0 ? qy : 0, in = qx > qy ? qx : qy;
+    return sqrtf(ax * ax + ay * ay) + (in < 0 ? in : 0) - rad;
+}
+
+// Rings from the card's edge outwards, each vertex shaded by its distance from the shadow's own shape (the card moved
+// down): a blurred edge is the error function of that distance, the blur two standard deviations as CSS has it.
+void ui_shadow(UiList *l, UiRect r, float radius, float dy, float blur, uint32_t rgba) {
+    enum { RINGS = 9 };
+    float b[4], rad = ui_px(l, radius), drop = ui_px(l, dy), sigma = ui_px(l, blur) * 0.5f;
+    if (r.w <= 0 || r.h <= 0 || sigma <= 0) return;
+    px_rect(l, r, b);
+    Contour c;
+    contour(&c, b[0], b[1], b[2], b[3], (const float[4]){rad, rad, rad, rad}, arc_steps(rad));
+    uint32_t n = (uint32_t)c.n;
+    int64_t at = reserve(l, RINGS * n, 6 * n * (RINGS - 1), OV_TEX_ATLAS);
+    if (at < 0) return;
+    float reach = 2.0f * sigma + fabsf(drop);
+    for (int k = 0; k < RINGS; k++)
+        for (uint32_t v = 0; v < n; v++) {
+            float d = reach * (float)k / (float)(RINGS - 1);
+            float x = c.p[2 * v] + c.dir[2 * v] * d, y = c.p[2 * v + 1] + c.dir[2 * v + 1] * d;
+            float a = k == RINGS - 1 ? 0 : 0.5f * erfcf(outside(b, rad, x, y - drop) / (sigma * 1.41421356f));
+            vtx(l, x, y, UI_WHITE_UV, UI_WHITE_UV, ui_alpha(rgba, a));
+        }
+    stitch(l, (uint32_t)at, n, RINGS);
 }
 
 void ui_polyline(UiList *l, const float *xy, int n, float width, uint32_t rgba) {

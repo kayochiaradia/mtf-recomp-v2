@@ -25,11 +25,13 @@
 #include "base/result.h"
 #include "dispatch.h"
 #include "hid_shmem.h"
+#include "hit_vibration.h"
 #include "input.h"
 #include "motion.h"
 #include "pad_buttons.h"
 #include "pad_dsu.h"
 #include "platform/platform.h"
+#include "vibration_note.h"
 
 #define PERIOD_NS 4000000ull        // npad sampling (input.md#sampling: assumed, not measured on a Switch 2)
 #define SIX_AXIS_NS 5000000ull      // six-axis sampling (nxnative: samples 5 ms apart; not measured here)
@@ -37,8 +39,8 @@
 #define READ_STEP_NS 2000000ull     // reads this close belong to one game step: they see the same presses
 #define READ_HOLD_NS 20000000ull    // a press being read stays in the samples this long, or until the next step reads
 #define READ_GAP_NS 100000000ull    // no read for this long: the game is not reading, no press is kept for it
+#define GAME_VALUE_NS 250000000ull  // a value of the game's older than this no longer plays under a hit's pulse
 #define MAX_DEVS 16
-#define PLAYER_NPADS 8              // No1..No8: the npads a controller can be given (Handheld and Other are not)
 
 // NpadStyleTag bits and the style index of a handle (3 + bit)
 enum { STYLE_FULLKEY = 1u << 0, STYLE_HANDHELD = 1u << 1, STYLE_JOYDUAL = 1u << 2, STYLE_JOYLEFT = 1u << 3,
@@ -138,8 +140,7 @@ static struct {
     int settled;       // npad_choices_settle ran
     int hand;          // 1 + the feeder of No1 used last (0: No1's own controller), for the look alone
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
-    const PadDevice *p1;   // the device on No1 (look_update)
-    uint32_t p1_changes;   // atomic: counted up when p1 changes
+    uint32_t player_changes;   // atomic: counted up when the controller of one of No1..No8 changes (show)
     int applet_hold;       // atomic: a library applet is in front (npad_applet_hold)
     uint32_t told;     // the look's generation the observers were last called for
     struct {
@@ -322,10 +323,6 @@ static int same_text(const char *a, const char *b) { return a == b || (a && b &&
 static void look_update(void) {
     const Npad *n = &g.np[0];
     const Dev *v = n->style ? &g.devs[n->dev[0]] : NULL;
-    if ((v ? v->pad : NULL) != g.p1) {   // the device itself, for HD rumble's routing (pad_hd.c)
-        g.p1 = v ? v->pad : NULL;
-        __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
-    }
     if (g.hand && feeds_no1(g.hand - 1)) v = &g.devs[g.hand - 1];
     NpadLook now = {.family = v ? v->pad->family : NULL,
                     .half = v && !v->stands_in && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
@@ -354,6 +351,7 @@ static void show(int i, int dev0, int dev1) {
     write_identity(i);
     if (was == n->style && was0 == n->dev[0] && was1 == n->dev[1]) return;
     if (i < INPUT_PLAYERS) g.generation++;
+    if (i < PLAYER_NPADS) __atomic_add_fetch(&g.player_changes, 1, __ATOMIC_RELEASE);
     n->presses = (Presses){0};   // another controller's presses are not this one's
     if (n->event) kern_event_signal(n->event);
     if (!n->style) {
@@ -675,6 +673,59 @@ int hid_npad_vibration_on(void) {
     return on < 0 ? cfg_bool("vibration") : on;   // a test that runs npad without the run's start
 }
 
+// ---- the hits' own pulses over the game's values (hit_vibration.h), under the lock. Their clock is the rounds'
+// (round_ns): a value the game sends between two rounds takes the pulse as the last round had it, at most 4 ms old.
+// doc: docs/dev/reference/input.md#hit-vibration
+static struct {
+    struct { PadVibration v; uint64_t ns; int sent; } game[HIT_PLAYERS][2];   // the game's last value for each side
+} g_hit;
+
+static int plays(const Npad *n, int side) {   // the device that side's values go to, -1 none
+    int d = n->style ? side_dev(n, side) : -1;
+    return d >= 0 && g.devs[d].pad->vibrate ? d : -1;
+}
+
+// The npad's two sides as they are now: the game's recent value, with the pulse over it.
+static void hit_play(int i, const PadVibration *pulse) {
+    const Npad *n = &g.np[i];
+    for (int side = 0; side < 2; side++) {
+        if ((n->style == STYLE_JOYLEFT && side) || (n->style == STYLE_JOYRIGHT && !side)) continue;
+        int d = plays(n, side);
+        if (d < 0) continue;
+        int fresh = g_hit.game[i][side].sent && g.round_ns - g_hit.game[i][side].ns < GAME_VALUE_NS;
+        PadVibration v = fresh ? g_hit.game[i][side].v : NEUTRAL;
+        hit_vibration_mix(&v, pulse);
+        g.devs[d].pad->vibrate(g.devs[d].pad, side, &v);
+    }
+}
+
+// The match's events since the last call: each starts its pulse, on the controller at once.
+static void hits_take(void) {
+    MatchEvent e;
+    HitPulse p;
+    PadVibration now;
+    while (match_events_next(MATCH_READER_VIBRATION, &e)) {
+        if (!hid_npad_vibration_on() || !hit_vibration_pulse_for(&e, &p) || !g.np[e.npad].style) continue;
+        const PadDevice *d = g.devs[g.np[e.npad].dev[0]].pad;
+        PadVibLaw law = d->vib_law ? d->vib_law(d) : PAD_LAW_LINEAR;
+        hit_vibration_strike(e.npad, &p, law, g.round_ns);
+        hit_vibration_say(&e, &p, law);
+        hit_vibration_now(e.npad, g.round_ns, &now);
+        hit_play(e.npad, &now);
+        match_events_delivered(&e, plat_now_ns() - e.ns);
+    }
+}
+
+static void hits_round(void) {
+    hits_take();
+    for (int i = 0; i < HIT_PLAYERS; i++) {
+        PadVibration now;
+        if (!hit_vibration_active(i)) continue;
+        if (!hit_vibration_now(i, g.round_ns, &now)) hit_vibration_end(i);   // once more: what the game's value is
+        if (hid_npad_vibration_on()) hit_play(i, &now);
+    }
+}
+
 int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
     int i = handle_npad(h), style_index = (int)(h & 0xff), side = (int)((h >> 16) & 0xff), played = 0;
     if (i < 0 || side > 1 || style_index < 3 || style_index > 7) return 0;
@@ -686,8 +737,15 @@ int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
         if (n->style == STYLE_JOYRIGHT) side = 1;
         int d = side_dev(n, side);
         if (d >= 0 && g.devs[d].pad->vibrate) {
-            g.devs[d].pad->vibrate(g.devs[d].pad, side, v);
+            PadVibration mixed = *v, pulse;
+            if (i < HIT_PLAYERS) {
+                g_hit.game[i][side].v = *v, g_hit.game[i][side].ns = g.round_ns, g_hit.game[i][side].sent = 1;
+                hits_take();
+                if (hit_vibration_now(i, g.round_ns, &pulse)) hit_vibration_mix(&mixed, &pulse);
+            }
+            g.devs[d].pad->vibrate(g.devs[d].pad, side, &mixed);
             g.devs[d].vibrations++;
+            vibration_note(i, side, v);
             played = 1;
         }
     }
@@ -1151,6 +1209,7 @@ static void sample_round(uint64_t now, int six_axis_due) {
 void npad_tick(uint64_t now) {
     lock();
     sample_round(now, 1);
+    hits_round();
     // player 1's look changed since the observers were last told: they are called after the lock is let go
     int tell = g.look.generation != g.told ? g.nobservers : 0;
     g.told = g.look.generation;
@@ -1201,14 +1260,21 @@ void npad_player1_look(NpadLook *out) {
     plat_mutex_unlock(&g.lock);
 }
 
-const PadDevice *npad_player1_device(void) {
+void npad_player_devices(const PadDevice *out[PLAYER_NPADS]) {
     lock();
-    const PadDevice *d = g.p1;
+    for (int i = 0; i < PLAYER_NPADS; i++) out[i] = g.np[i].style ? g.devs[g.np[i].dev[0]].pad : NULL;
     plat_mutex_unlock(&g.lock);
-    return d;
 }
 
-uint32_t npad_player1_changes(void) { return __atomic_load_n(&g.p1_changes, __ATOMIC_ACQUIRE); }
+int npad_player_of(const PadDevice *d) {
+    const PadDevice *on[PLAYER_NPADS];
+    npad_player_devices(on);
+    for (int i = 0; i < PLAYER_NPADS; i++)
+        if (on[i] == d) return i;
+    return -1;
+}
+
+uint32_t npad_player_changes(void) { return __atomic_load_n(&g.player_changes, __ATOMIC_ACQUIRE); }
 
 int npad_look_observe(void (*fn)(void *ctx), void *ctx) {
     lock();
@@ -1261,8 +1327,11 @@ void hid_report(void) {
         if (g.devs[d].pad)
             rt_log("hid: %s: %llu vibration values played", g.devs[d].pad->name,
                    (unsigned long long)g.devs[d].vibrations);
+    vibration_note_report();
     rt_log("hid: %llu vibration values held back by the vibration setting",
            (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
+    hit_vibration_report();
+    match_events_report();
     plat_mutex_unlock(&g.lock);
 }
 
@@ -1281,9 +1350,10 @@ void npad_test_reset(void) {
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
-    g.p1 = NULL, __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&g.player_changes, 1, __ATOMIC_RELEASE);
     g.used = 0, g.used_ns = g.round_ns = 0, g.applet_hold = 0;
     g.read_ns = g.reads = g.shared = g.last_ns = 0, g.session = plat_input_session();
+    memset(&g_hit, 0, sizeof g_hit), hit_vibration_test_reset();
     plat_mutex_unlock(&g.lock);
 }
 

@@ -7,4 +7,5 @@ void sdk_overrides_register(void) {
     ovr_add(ov_nv_entries, ov_nv_count);
     ovr_add(ov_vi_entries, ov_vi_count);
     ovr_add(ov_font_entries, ov_font_count);
+    ovr_add(ov_streamplay_entries, ov_streamplay_count);
 }

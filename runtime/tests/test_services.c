@@ -437,7 +437,7 @@ static void t_launch_parameter(Cpu *c) {
     CHECK_EQ(st_call(af, 190, &mn, &rs), 0);
     mn.in_size = 8;
     CHECK_EQ(st_call(af, 190, &mn, &rs), R_INVALID_SIZE);   // two times are asked
-    // set 0 GetLanguageCode is the very value GetDesiredLanguage gave
+    // set 0 GetLanguageCode: the system language, which the game has here, so the value GetDesiredLanguage gave
     CHECK_EQ(st_call(af, 21, &rq, &rs), 0);
     uint8_t lang[8];
     memcpy(lang, rs.out, 8);
@@ -557,6 +557,21 @@ static void t_settings_language(Cpu *c) {
     uint64_t code = settings_language_code(1);
     CHECK(!memcmp(&code, "en-US\0\0\0", 8));
     CHECK_EQ(settings_language_code(18), 0);
+    // what the game is told: a language of its own list (its code finds Japanese for any other), itself when it has it
+    static const char *const GAME[] = {"ja", "en-US", "fr-CA", "es-419", "en-GB", "fr", "de", "it", "es", "nl",
+                                       "zh-Hans", "ko", "zh-Hant", "pt-BR"};
+    for (int i = 0; i < SETTINGS_LANGUAGE_COUNT; i++) {
+        int told = settings_title_language(i), has = 0, same = 0;
+        for (unsigned k = 0; k < sizeof GAME / sizeof GAME[0]; k++) {
+            has |= settings_language_index(GAME[k]) == told;
+            same |= settings_language_index(GAME[k]) == i;
+        }
+        CHECK(has && (!same || told == i));
+    }
+    CHECK_EQ(settings_title_language(settings_language_index("pt")), settings_language_index("pt-BR"));
+    CHECK_EQ(settings_title_language(settings_language_index("ru")), settings_language_index("en-US"));
+    CHECK_EQ(settings_title_language(settings_language_index("zh-CN")), settings_language_index("zh-Hans"));
+    CHECK_EQ(settings_title_language(settings_language_index("zh-TW")), settings_language_index("zh-Hant"));
     CHECK_EQ(settings_language(), settings_language_index("fr-CA"));   // the option, set by the runner
 }
 
@@ -672,6 +687,15 @@ static void t_pl_parts(Cpu *c) {
     memcpy(work, ttf, TF_SIZE);
     pl_buttons_layout(work, TF_SIZE, &m, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 2));   // X has no icon in this map
     CHECK(!memcmp(work, ttf, TF_SIZE));
+    // the game's own pictures (fonts.md#button-pictures-in-texts): themselves unless the pad's letters are elsewhere
+    CHECK_EQ(pl_buttons_letters("xbox", 0, PAD_LAYOUT_USUAL), 0xE4);
+    CHECK_EQ(pl_buttons_letters("nintendo", 1, PAD_LAYOUT_USUAL), 0xE4);
+    CHECK_EQ(pl_buttons_letters("playstation", 1, PAD_LAYOUT_USUAL), 0xE4);
+    CHECK_EQ(pl_buttons_letters("keyboard", 1, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 1)), 0xE4);
+    CHECK_EQ(pl_buttons_letters("xbox", 1, PAD_LAYOUT_USUAL), 0xB1);   // B, A, Y, X
+    CHECK_EQ(pl_buttons_letters("steam", 1, PAD_LAYOUT_USUAL), 0xB1);
+    CHECK_EQ(pl_buttons_letters("xbox", 0, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 1)), 0xE1);
+    CHECK_EQ(pl_buttons_letters("xbox", 1, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 1)), 0xB4);
     CHECK(!strcmp(pl_buttons_family_of(NULL), "nintendo") && !strcmp(pl_buttons_family_of("DualSense"), "playstation"));
     CHECK(!strcmp(pl_buttons_family_of("Xbox 360"), "xbox360") && !strcmp(pl_buttons_family_of("Keyboard"), "keyboard"));
     CHECK(!strcmp(pl_buttons_family_of("Some new pad"), "generic"));
@@ -696,7 +720,8 @@ static void t_pl_live(Cpu *c) {
     (void)c;
     enum { KEY_L = 20, XBOX_A = 7 };
     const uint64_t s = 1000000000u;
-    static const char MAP[] = "mtfr-buttons 1\nfont 256 0\nfamily xbox label E000=7\nkeycap L 20 21\nkeyfn E000 A\n";
+    static const char MAP[] = "mtfr-buttons 1\nfont 256 0\nfamily xbox label E000=9\nfamily xbox position E000=7\n"
+                              "keycap L 20 21\nkeyfn E000 A\n";
     char dir[1100], path[1200];
     CHECK(st_folder("live-icons", dir, sizeof dir) && plat_mkdir_p(dir));
     snprintf(path, sizeof path, "%s/buttons.map", dir);
@@ -709,6 +734,9 @@ static void t_pl_live(Cpu *c) {
     PadDevice pad = {.name = "gamepad", .family = "Xbox One / Series", .sample = live_sample, .state = &buttons};
     npad_device_add(&kb, NPAD_JOIN_PLAYER1);
     npad_tick(0);
+    char face[32];
+    snprintf(face, sizeof face, "%s", cfg_str("face-buttons"));
+    cfg_set("face-buttons", "position", "self-tests");
     cfg_set("button-glyphs", "auto", "self-tests");
     test_font(g_live_font);
     g_live_writes = 0, g_live_refuse = 0;
@@ -722,11 +750,14 @@ static void t_pl_live(Cpu *c) {
     g_live_refuse = 0;
     CHECK(pl_buttons_refresh(2 * s) && g_live_writes == 1);
     CHECK_EQ(live_a(), XBOX_A);
+    CHECK(text_icon(1) == 2 && text_icon(2) == 1 && text_icon(5) == 6 && text_icon(6) == 5);   // the game's pictures
+    CHECK(text_icon(0x29) == 0x2A && text_icon(0x2E) == 0x2D && text_icon(3) == 3 && text_icon(0x15) == 0x15);
     CHECK(!pl_buttons_refresh(3 * s) && g_live_writes == 1);
     keys.buttons = PAD_A;
     npad_tick(2);
     CHECK(!pl_buttons_refresh(2 * s + s / 4));   // too soon after the last change: it waits, it is not lost
     CHECK(pl_buttons_refresh(3 * s) && live_a() == KEY_L);
+    CHECK(text_icon(1) == 1 && text_icon(6) == 6);
     buttons.buttons = PAD_B;
     npad_tick(3);
     CHECK(pl_buttons_refresh(4 * s) && live_a() == XBOX_A);
@@ -735,6 +766,10 @@ static void t_pl_live(Cpu *c) {
     CHECK(!pl_buttons_refresh(5 * s) && live_a() == XBOX_A);
     npad_device_remove(&kb);
     npad_test_reset();
+    cfg_set("face-buttons", face, "self-tests");
+    cfg_set("button-glyphs", "nintendo", "self-tests");   // the pictures are the game's again
+    pl_buttons_attach(g_live_font, TF_SIZE, path, live_write);
+    CHECK_EQ(text_icon(1), 1);
 }
 
 // The font engine's own table of glyphs by character: an icon's place is emptied in every font, a letter's is kept.

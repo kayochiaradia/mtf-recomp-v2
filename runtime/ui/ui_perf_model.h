@@ -50,6 +50,9 @@ typedef struct UiPerfSource {
     uint64_t (*process_cpu_ns)(void);                        // this process's CPU time so far, all its threads
     uint32_t (*cpus)(void);                                  // the PC's logical processors
     int (*pace)(void);                                       // pictures a second the game is asked for now
+    // A match played in a room (net_match.h): its ping (-1: none yet) and the steps of the last 64 that waited for the
+    // other PC. 0: no such match.
+    int (*room)(int *ping_ms, int *stalled);
 } UiPerfSource;
 
 // A graph column: the slowest frame presented in its 62.5 ms slot.
@@ -71,6 +74,7 @@ typedef struct UiPerfStats {
     int have_ms;                   // frames in the last half second: the frame time's row
     float frame_ms;                // their mean
     float low_ms;                  // the 1% low: the mean of the slowest 1% (at least one) of the last 10 s; < 0: none
+    int room, ping_ms, stalled;    // a match in a room (UiPerfSource.room), read with the texts
     float target_ms;               // the pace the colours and the graph's dashed line compare with
     // Breakdown
     float gpu_ms;                  // the mean GPU time of the half second's frames that have one; < 0: none

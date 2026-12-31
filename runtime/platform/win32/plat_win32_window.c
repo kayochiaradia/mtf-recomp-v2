@@ -147,6 +147,7 @@ static PlatKey key_of(WPARAM vk, LPARAM lp) {
 
 // ---- the mouse: the window's own WM_MOUSEMOVE, button and wheel messages. doc: docs/dev/reference/ui.md#input
 static volatile LONG g_mx, g_my, g_minside, g_mbuttons, g_mwheel;
+static int g_mwheel_part;   // the window's thread only: what of a notch was turned so far (a precision touchpad's steps)
 static volatile LONG64 g_moved_ns;     // the pointer's last real movement over the window (plat_now_ns)
 static volatile LONG g_cursor_hide;    // asked: the pointer hidden over the window until it moves (plat_cursor_hide)
 
@@ -167,7 +168,9 @@ static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_MOUSEWHEEL) {   // its position is the screen's
         POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
         ScreenToClient(h, &p);
-        plat_mouse_set(p.x, p.y, 1, b, GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+        g_mwheel_part += GET_WHEEL_DELTA_WPARAM(wp);
+        plat_mouse_set(p.x, p.y, 1, b, g_mwheel_part / WHEEL_DELTA);
+        g_mwheel_part %= WHEEL_DELTA;
         return;
     }
     if (m == WM_MOUSELEAVE) {

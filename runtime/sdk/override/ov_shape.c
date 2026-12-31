@@ -8,8 +8,10 @@
 // Kinds of layer. A banner (the racket's name in a match's introduction) crosses the picture from edge to edge, so it
 // stays wide. So does 0x107: the pictures on the stadium's screens, which go black when they are made 16:9.
 // The menus, the pause and the messages are in one layer, and split screen draws both players' scores in another; the
-// kinds the game fits itself belong to one player's view.
-enum { KIND_BANNER = 0x2D, KIND_MENUS = 0x101, KIND_SPLIT_HUD = 0x102 };
+// kinds the game fits itself belong to one player's view. Two more kinds lie over everything, whole pictures of 16:9
+// like the menus': the notice about the controllers (layout/nxt/rm_on_popup) and the ball that bounces in a corner while
+// something loads (ral_loading).
+enum { KIND_BANNER = 0x2D, KIND_MENUS = 0x101, KIND_SPLIT_HUD = 0x102, KIND_NOTICE = 0x10B, KIND_LOADING = 0x10C };
 enum { FOUR_VIEWS = 4 };   // the game draws a fitted layer another way then: left alone
 
 static __thread int t_whole;   // the layer being drawn is fitted in the whole picture, not in a player's view
@@ -17,8 +19,8 @@ static __thread int t_whole;   // the layer being drawn is fitted in the whole p
 uint32_t layer_shape(uint32_t kind, uint32_t fitted, uint32_t views) {
     uint32_t w, h;
     picture_shape_set_banner(kind == KIND_BANNER);
-    t_whole = !fitted && views != FOUR_VIEWS && (kind == KIND_MENUS || kind == KIND_SPLIT_HUD) &&
-              picture_shape_wide(&w, &h);
+    t_whole = !fitted && views != FOUR_VIEWS && picture_shape_wide(&w, &h) &&
+              (kind == KIND_MENUS || kind == KIND_SPLIT_HUD || kind == KIND_NOTICE || kind == KIND_LOADING);
     return fitted || t_whole;
 }
 

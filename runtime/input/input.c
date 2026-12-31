@@ -12,11 +12,14 @@
 #include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "dispatch.h"
+#include "hit_triggers.h"
+#include "hit_vibration.h"
 #include "npad.h"
 #include "pad_buttons.h"
 #include "pad_dsu.h"
 #include "pad_switch2.h"
 #include "pad_map.h"
+#include "pad_speaker.h"
 #include "platform/platform.h"
 #include "pad_hd.h"
 #include "rumble.h"
@@ -173,6 +176,9 @@ void input_settings(void) {
     hid_npad_settings();
     rumble_settings();
     pad_hd_settings();
+    hit_vibration_settings();
+    hit_triggers_settings();
+    pad_speaker_settings();
     dsu_settings();
     switch2_settings();
 }

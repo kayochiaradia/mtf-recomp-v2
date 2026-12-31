@@ -387,7 +387,7 @@ typedef struct VkShader {
     int nbind;
     uint32_t inputs_mask;   // generic inputs read (vertex: the attributes)
     uint32_t outputs_mask;  // fragment: targets_mask (4 bits per colour target)
-    int writes_depth, pin_warp32, kills, game_composite, scene_post;
+    int writes_depth, pin_warp32, kills, game_composite, scene_post, scene_copy;
     int gs_input;           // geometry: 0 points, 1 lines, 4 triangles (the translation's assumption); else -1
     int layer_is_viewport;  // geometry: a viewport mask's copy k goes to layer k as well (sm86-translator.md)
     uint32_t workgroup[3], shared_bytes;

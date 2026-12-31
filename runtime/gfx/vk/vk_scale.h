@@ -11,6 +11,8 @@ void vk_scale_rendering(VkRec *r, VkRenderingInfo *info, VkRenderingAttachmentIn
 void vk_scale_viewports(VkRec *r);
 VkRect2D vk_scale_scissor(const VkRec *r, VkRect2D rect);
 VkImageView vk_scale_sample(const VkTexView *v);
+// 1: while the reduced view is drawn, v's image is this smaller one of it.
+int vk_scale_source(const VkTexView *v, VkImage *image, VkExtent2D *size);
 float vk_scale_texture_bias(const VkRec *r, const VkTexView *v);   // 0 outside the reduced view
 VkImageView vk_scale_depth(VkImageView original);
 VkImageView vk_scale_light(VkImageView original);

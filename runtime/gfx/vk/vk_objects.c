@@ -31,10 +31,21 @@ typedef struct {
 
 typedef struct { uint32_t first, end; const uint8_t *previous; } Interval;
 
-static struct {
-    int mode;                   // --vk-object-store: KEEP_*, one more than its value (0: not read yet)
+// What belongs to one view of the frame: a mesh drawn in two views has two cameras and two previous poses.
+typedef struct {
     ObjectHistory *history;     // KEEP_OFF and KEEP_CHECK
     ObjectStore *store;         // KEEP_ON and KEEP_CHECK
+    int open;
+    VkPostImage pixels;
+    VkExtent2D extent;
+    uint64_t last_job;
+    int valid;
+} ViewObjects;
+
+static struct {
+    int mode;                   // --vk-object-store: KEEP_*, one more than its value (0: not read yet)
+    ViewObjects views[SCENE_VIEWS];
+    ObjectStoreStats kept;      // the counts of the views that are gone
     uint64_t compared, wrong, camera_kept;
     struct { Interval bytes; uint64_t job, frame; VkDescriptorBufferInfo info; } camera;   // its last upload
     int waiting;
@@ -42,17 +53,14 @@ static struct {
     uint64_t pipelines, viewports, scissors, pushes, vertex_calls, vertex_runs;
     uint64_t frame, eligible, paired, moving, submitted, batches, unsupported, refused;
     size_t peak, peak_objects, budget;
-    int open;
-    VkPostImage pixels;
-    VkExtent2D extent;
-    uint64_t last_job;
-    int valid;
     struct { ObjectKey key; unsigned count; } ordinal[ORDINALS];
     VkWriteDescriptorSet bindings[VK_STAGE_BINDINGS];
     const VkPipe *bound;
     Solid batch[MAX_SOLIDS];
     unsigned queued;
 } objects;
+
+static ViewObjects *current(void) { return &objects.views[vk_scene_frame()->index]; }
 
 static const VkWriteDescriptorSet *source(unsigned binding) {
     return &objects.bindings[binding];
@@ -110,10 +118,11 @@ static int number(ObjectKey *key) {
 }
 
 // The draw's position banks kept for the next frame, and last frame's in ranges. -1 without all of them, else whether
-// an object bank moved. store: in objects.store, for the draw it was told of; else in objects.history under key.
+// an object bank moved. store: in the view's store, for the draw it was told of; else in its history under key.
 // doc: docs/dev/reference/vk-backend.md#object-history
 static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ranges[32], bool store) {
     static uint8_t scratch[BANK_LIMIT];
+    ViewObjects *o = current();
     unsigned banks = v->banks;
     const VkPositionFacts *f = &v->facts;
     while (banks) {
@@ -126,8 +135,8 @@ static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ran
         size_t n = (size_t)(hi - lo);
         const uint8_t *bytes = vk_scene_bank(b, (uint32_t)lo, scratch, &n);
         if (n != hi - lo) return -1;
-        if (store ? !object_store_put(objects.store, b, (uint32_t)lo, bytes, n, b == CAMERA_BANK)
-                  : object_history_put(objects.history, key, b, (uint32_t)lo, bytes, n) != OH_MATCH) return -1;
+        if (store ? !object_store_put(o->store, b, (uint32_t)lo, bytes, n, b == CAMERA_BANK)
+                  : object_history_put(o->history, key, b, (uint32_t)lo, bytes, n) != OH_MATCH) return -1;
         ranges[b] = (Interval){(uint32_t)lo, (uint32_t)hi, NULL};
     }
     bool changed = false;
@@ -137,8 +146,8 @@ static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ran
         banks &= banks - 1;
         // Camera motion alone is reconstructed from depth. Compare object banks only until one moves.
         bool *compare = b != CAMERA_BANK && !changed ? &changed : NULL;
-        ranges[b].previous = store ? object_store_previous(objects.store, b, compare)
-                                   : object_history_previous(objects.history, key, b, compare);
+        ranges[b].previous = store ? object_store_previous(o->store, b, compare)
+                                   : object_history_previous(o->history, key, b, compare);
         if (!ranges[b].previous) return -1;
     }
     return changed;
@@ -155,7 +164,7 @@ static bool same_ranges(unsigned banks, const Interval a[32], const Interval b[3
 // doc: docs/dev/reference/vk-backend.md#the-store-in-draw-order
 static int history_of(const VkMotionProgram *v, ObjectKey *key, Interval ranges[32]) {
     int mode = store_mode(), result = -1;
-    if (mode != KEEP_OFF && object_store_draw(objects.store, key)) result = snapshot(v, key, ranges, true);
+    if (mode != KEEP_OFF && object_store_draw(current()->store, key)) result = snapshot(v, key, ranges, true);
     if (mode == KEEP_ON) return result;
     if (mode == KEEP_OFF) return number(key) ? snapshot(v, key, ranges, false) : -1;
     Interval old[32] = {0};
@@ -215,18 +224,19 @@ static VkDescriptorSet descriptors(VkRec *r, const VkMotionProgram *v, const Int
     return set;
 }
 
-// What the setting asks for, made at the first solid and begun at a frame's first one.
+// What the setting asks for, made at a view's first solid and begun at its first one in a frame.
 static int open_history(bool cut) {
-    if (objects.open) return 1;
+    ViewObjects *o = current();
+    if (o->open) return 1;
     int mode = store_mode();
-    if (mode != KEEP_ON && !objects.history && !(objects.history = object_history_create(OBJECT_HISTORY_BYTES))) return 0;
-    if (mode != KEEP_OFF && !objects.store && !(objects.store = object_store_create(OBJECT_HISTORY_BYTES))) return 0;
-    if (objects.store) object_store_begin_frame(objects.store, objects.frame, cut);
-    if (objects.history) {
-        object_history_begin_frame(objects.history, objects.frame, cut);
+    if (mode != KEEP_ON && !o->history && !(o->history = object_history_create(OBJECT_HISTORY_BYTES))) return 0;
+    if (mode != KEEP_OFF && !o->store && !(o->store = object_store_create(OBJECT_HISTORY_BYTES))) return 0;
+    if (o->store) object_store_begin_frame(o->store, objects.frame, cut);
+    if (o->history) {
+        object_history_begin_frame(o->history, objects.frame, cut);
         memset(objects.ordinal, 0, sizeof objects.ordinal);
     }
-    return objects.open = 1;
+    return o->open = 1;
 }
 
 void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
@@ -263,29 +273,30 @@ void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
     solid->draw = *d;
 }
 
-static void release_pixels(void) {
-    vk_retire_image(&objects.pixels, objects.last_job);   // destroyed once that job completed (vk_retire.c)
-    objects.extent = (VkExtent2D){0};
-    objects.last_job = 0;
-    objects.valid = 0;
+static void release_pixels(ViewObjects *o) {
+    vk_retire_image(&o->pixels, o->last_job);   // destroyed once that job completed (vk_retire.c)
+    o->extent = (VkExtent2D){0};
+    o->last_job = 0;
+    o->valid = 0;
 }
 
 VkImageView vk_objects_vectors(VkRec *r, VkExtent2D extent, int *ready) {
-    if (memcmp(&objects.extent, &extent, sizeof extent)) {
-        if (objects.last_job && objects.last_job == r->job->seq) return VK_NULL_HANDLE;
-        release_pixels();
-        if (!vk_post_make(&objects.pixels, extent.width, extent.height, VK_FORMAT_R32G32_UINT,
+    ViewObjects *o = current();
+    if (memcmp(&o->extent, &extent, sizeof extent)) {
+        if (o->last_job && o->last_job == r->job->seq) return VK_NULL_HANDLE;
+        release_pixels(o);
+        if (!vk_post_make(&o->pixels, extent.width, extent.height, VK_FORMAT_R32G32_UINT,
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
-            release_pixels();
+            release_pixels(o);
             vk_exec_once("object vectors", "vk motion: cannot allocate the object vector target");
             return VK_NULL_HANDLE;
         }
-        objects.extent = extent;
-        vk_post_start(r->cb, objects.pixels.img, VK_IMAGE_ASPECT_COLOR_BIT);
+        o->extent = extent;
+        vk_post_start(r->cb, o->pixels.img, VK_IMAGE_ASPECT_COLOR_BIT);
     }
-    objects.last_job = r->job->seq;
-    *ready = objects.valid;
-    return objects.pixels.view;
+    o->last_job = r->job->seq;
+    *ready = o->valid;
+    return o->pixels.view;
 }
 
 // Every variant uses dynamic viewport, scissor and vertex strides. No other commands can change them
@@ -363,38 +374,61 @@ void vk_objects_flush(VkRec *r) {
     vkCmdEndRendering(cb);
     vk_exec_barrier(cb);
     vk_exec_invalidate_graphics(r);
-    objects.valid = 1;
+    current()->valid = 1;
     objects.submitted += n;
     objects.batches++;
 }
 
 int vk_objects_waiting(void) { return objects.waiting; }
 
-void vk_objects_present(void) {
-    if (objects.waiting) objects.pending++;
-    objects.waiting = 0;
-    if (objects.open) {
+static void end_view(ViewObjects *o) {
+    if (o->open) {
         size_t bytes, count, refused;
-        if (objects.store) {
-            ObjectStoreStats stats = object_store_stats(objects.store);
+        if (o->store) {
+            ObjectStoreStats stats = object_store_stats(o->store);
             bytes = stats.bytes, count = stats.objects, refused = stats.refused_budget;
         } else {
-            ObjectHistoryStats stats = object_history_stats(objects.history);
+            ObjectHistoryStats stats = object_history_stats(o->history);
             bytes = stats.bytes, count = stats.objects, refused = stats.refused_budget;
         }
         if (objects.peak < bytes) objects.peak = bytes;
         if (objects.peak_objects < count) objects.peak_objects = count;
         objects.budget += refused;
-        object_store_end_frame(objects.store);
-        object_history_end_frame(objects.history);
+        object_store_end_frame(o->store);
+        object_history_end_frame(o->history);
     }
-    objects.open = objects.valid = 0;
+    o->open = o->valid = 0;
+}
+
+void vk_objects_present(void) {
+    if (objects.waiting) objects.pending++;
+    objects.waiting = 0;
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) end_view(&objects.views[i]);
     objects.bound = NULL;
     objects.frame++;
 }
 
+static void close_view(ViewObjects *o) {
+    if (o->store) {
+        ObjectStoreStats stats = object_store_stats(o->store);
+        objects.kept.draws += stats.draws, objects.kept.meshes += stats.meshes;
+        objects.kept.predicted += stats.predicted, objects.kept.shared += stats.shared;
+    }
+    object_store_destroy(o->store);
+    object_history_destroy(o->history);
+    if (o->pixels.img) release_pixels(o);
+    *o = (ViewObjects){0};
+}
+
+void vk_objects_release(unsigned index) { close_view(&objects.views[index]); }
+
 void vk_objects_stop(void) {
-    if (objects.history || objects.store) {
+    int used = 0;
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) {
+        used |= objects.views[i].history || objects.views[i].store;
+        close_view(&objects.views[i]);
+    }
+    if (used) {
         rt_log("vk motion: %llu solids, %llu paired, %llu moving, %llu drawn in %llu batches, %llu unavailable, "
                "%llu dropped, %zu peak bytes, %zu peak objects, %zu over budget", (unsigned long long)objects.eligible,
                (unsigned long long)objects.paired, (unsigned long long)objects.moving,
@@ -407,8 +441,8 @@ void vk_objects_stop(void) {
                (unsigned long long)objects.viewports, (unsigned long long)objects.scissors,
                (unsigned long long)objects.pushes, (unsigned long long)objects.vertex_calls,
                (unsigned long long)objects.vertex_runs);
-        if (objects.store) {
-            ObjectStoreStats stats = object_store_stats(objects.store);
+        if (store_mode() != KEEP_OFF) {
+            ObjectStoreStats stats = objects.kept;
             rt_log("vk motion: object store: %llu draws of %llu meshes, %llu meshes found in draw order, %llu slices "
                    "shared, %llu camera uploads saved; %llu draws compared, %llu wrong",
                    (unsigned long long)stats.draws, (unsigned long long)stats.meshes,
@@ -416,9 +450,6 @@ void vk_objects_stop(void) {
                    (unsigned long long)objects.camera_kept, (unsigned long long)objects.compared,
                    (unsigned long long)objects.wrong);
         }
-        object_store_destroy(objects.store);
-        object_history_destroy(objects.history);
     }
-    if (objects.pixels.img) release_pixels();
     memset(&objects, 0, sizeof objects);
 }

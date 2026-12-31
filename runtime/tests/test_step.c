@@ -459,6 +459,29 @@ static void check_parts(void) {
         CHECK_EQ(step_rate_swing(bits_of(0.25f), bits_of(0), (uint32_t)-1), bits_of(0.25f));   // no contact
         CHECK_EQ(step_rate_swing(bits_of(12.25f), bits_of(12), 12), bits_of(12.25f));          // it goes on after it
     }
+    // a place added whole, whose speed takes the game speed; a test on the game's own speed; the counts of the sound's pass
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        CHECK(step_rate_set(rates[r]));
+        scaled(1.0f);
+        step_rate_step();
+        float place = 0;
+        int counted = 0, alone = 0;
+        for (int k = 0; k < rates[r]; k++) {
+            uint32_t was = bits_of(place), stored = step_rate_scale_bits(bits_of(1.0f));
+            place = float_of(step_rate_moved_bits(bits_of(place + 0.25f), bits_of(0.25f), was));
+            CHECK_EQ(step_rate_own_bits(stored), bits_of(1.0f));
+            CHECK_EQ(step_rate_own_bits(bits_of(0.3f)), bits_of(0.3f));   // stored by another
+            step_rate_sound_sent();
+            step_rate_sound_begin();
+            counted += rt_sound_tick;
+            step_rate_sound_begin();   // a loop's own pass: no step asked for it
+            alone += rt_sound_tick;
+            step_rate_step();
+        }
+        CHECK(fabsf(place - 15.0f) < 1e-3f);
+        CHECK_EQ(counted, 60);
+        CHECK_EQ(alone, rates[r]);
+    }
     CHECK_EQ(step_rate_ball_wait(64, 0), 64);   // a contact as the game step begins
     CHECK(step_rate_set(STEP_RATE_NOMINAL));
     step_rate_step();
@@ -567,8 +590,10 @@ static void check_whole(void) {
 
 static void check_kind(void) {
     static const struct { uint64_t adventure, special; uint32_t kind, mode, flags; int rate; } k[] = {
-        {0, 0, 0x14, 1, 0x3e00, 120}, {0, 0, 0x14, 0xffffffffu, 0, 120}, {0, 0, 0x14, 0x10, 0, 120},
+        {0, 0, 0x14, 1, 0x3e00, 120}, {0, 0, 0x14, 0xffffffffu, 0, 120}, {0, 0, 0x14, 0xb, 0, 120},
+        {0, 0, 0x14, 0xf, 0, 60}, {0, 0, 0x14, 0x10, 0, 60},   // Swing
         {1, 0, 0x14, 1, 0, 60}, {0, 1, 0x14, 1, 0, 60}, {0, 0, 0x1e, 1, 0, 60}, {0, 0, 0x14, 0x1a, 0, 60},
+        {0, 0, 0x1d, 1, 0, 60}, {0, 0, 0x1f, 1, 0, 60}, {0, 0, 0x20, 1, 0, 60}, {0, 0, 6, 1, 0, 60},   // the other bosses
         {0, 0, 0x14, 1, 0x8000, 60}, {0, 0, 0x14, 0xfffffffeu, 0, 60}, {0, 0, 0x14, 1, 0, 120}};
     CHECK(step_rate_set(120));
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {

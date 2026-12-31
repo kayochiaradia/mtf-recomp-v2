@@ -279,6 +279,8 @@ static int make_module(VkShader *s, uint32_t *w, size_t nwords, char *why, size_
     s->game_composite = vk_fxaa_interface(s);
     // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
     s->scene_post = s->stage == 1 && !strcmp(s->key, "15814f5d73f665492acd12dfa6dfa5f888b34bf01ac94f8c78c7b463d3987a17");
+    // doc: docs/dev/reference/vk-backend.md#the-copy-inside-the-view
+    s->scene_copy = s->stage == 1 && !strcmp(s->key, "ca4fcf1b148acc848970fe53f2c488d972610575bb5d2d178ce5e8a71f7304d6");
     if (s->stage != 3 && s->stage != 5) {   // kept for the pipeline variants (vk_spirv.c, vk_spirv_position.c)
         s->spv = malloc(nwords * 4);
         if (s->spv) memcpy(s->spv, w, nwords * 4), s->nspv = nwords;

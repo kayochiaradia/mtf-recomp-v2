@@ -94,8 +94,9 @@ static uint64_t f_cpu_ns(void) { return g_now / 10 * 16; }
 static uint32_t f_cpus(void) { return 16; }
 
 static int f_pace(void) { return 60; }
+static int f_room(int *ping_ms, int *stalled) { return *ping_ms = -1, *stalled = 0; }   // no match in a room
 
-static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_counters, f_vram, f_ram, f_cpu_ns, f_cpus, f_pace};
+static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_counters, f_vram, f_ram, f_cpu_ns, f_cpus, f_pace, f_room};
 
 void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode) {
     memset(s, 0, sizeof *s);

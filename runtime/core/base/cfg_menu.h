@@ -45,6 +45,7 @@ typedef struct {
     char value[256], name[128];
     const char *label, *help;
 } CfgChoiceItem;
+enum { CFG_CHOICES_MAX = 64 };   // room for the values of any row: a longer list is cut there
 // Omit unavailable choices, including a preference saved on a different GPU. The row and its dependent
 // controls show the default until the capability becomes available. The file keeps the preference.
 int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap);

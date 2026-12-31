@@ -30,6 +30,7 @@ ARCHIVE = 'snd/-oco-.bfsar'
 GROUPS = ('MUSIC', 'BALL', 'EFFECTS', 'VOICES', 'UMPIRE', 'CROWD')
 CROWD = re.compile(r'KANSEI|HAKUSHU|BOOING|DOYOMEKI|^STRM_ENV_')
 RACKET_HIT = re.compile(r'^WSD_RACKET_.*_SHOT\d?$')   # the fever rackets' own hits, among the court's effects
+HITS = 6              # the sound player of the ordinary hits
 FIRST_CHARACTER = 10
 
 
@@ -79,15 +80,25 @@ def group(name: str, player: int) -> str:
     return 'VOICES' if player >= FIRST_CHARACTER else 'EFFECTS'
 
 
+def fever_player(rows: list[tuple[str, int]]) -> int:
+    """The sound player the Fever Rackets' own hits go through: one, or this is another archive."""
+    players = {player for name, player in rows if RACKET_HIT.match(name)}
+    if len(players) != 1:
+        raise SarError(f'the rackets\' hits go through {len(players)} sound players, not one')
+    return players.pop()
+
+
 def runs(groups: list[str]) -> list[tuple[int, str]]:
     """(the first number of a run, its group)."""
     return [(i, g) for i, g in enumerate(groups) if i == 0 or groups[i - 1] != g]
 
 
-def header(groups: list[str]) -> str:
+def header(groups: list[str], fever: int) -> str:
     lines = ['// Written by tools/survey/sound_groups.py from the player\'s copy (1.1.1): do not edit.',
              '// Runs of sound numbers: each entry\'s group holds up to the next one\'s first number.',
-             f'#define SOUND_COUNT {len(groups)}', 'static const SoundRun RUNS[] = {']
+             f'#define SOUND_COUNT {len(groups)}',
+             '// The sound players of the ordinary hits and of the Fever Rackets\' own effects.',
+             f'#define PLAYER_HITS {HITS}', f'#define PLAYER_FEVER {fever}', 'static const SoundRun RUNS[] = {']
     row = '   '
     for first, g in runs(groups):
         item = f' {{{first}, SOUND_{g}}},'
@@ -108,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
         entry = next((e for e in arc.table.entries() if e.path == ARCHIVE), None)
         if entry is None:
             raise SarError(f'{ARCHIVE} is not in the archive')
-        text = header([group(*s) for s in sounds(arc.read(entry))])
+        rows = sounds(arc.read(entry))
+        text = header([group(*s) for s in rows], fever_player(rows))
     except (SarError, cra.CraError, OSError) as e:
         print(f'sound_groups: {e}', file=sys.stderr)
         return 1

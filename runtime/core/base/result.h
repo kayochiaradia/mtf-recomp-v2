@@ -40,3 +40,5 @@
 #define R_ACCOUNT(d) R_MODULE(124, d)
 #define R_AM(d) R_MODULE(128, d)
 #define R_HID(d) R_MODULE(202, d)
+// Ours: GameShare is not here (ov_streamplay.c), in nn::streamplay's own module (287), which applet_error.c explains.
+#define STREAMPLAY_UNAVAILABLE R_MODULE(287, 1)

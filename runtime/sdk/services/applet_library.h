@@ -29,7 +29,8 @@ int lib_applet_exit_requested(LibApplet *a);
 
 // The applets this host has (one file each).
 extern const LibAppletKind APPLET_ERROR, APPLET_ERROR_SYSTEM;
-void applet_show_error(LibApplet *a, uint32_t result);
+// With texts (assets/strings keys) it shows them, without (NULL) the code.
+void applet_show_error(LibApplet *a, uint32_t result, const char *title_key, const char *body_key);
 extern const LibAppletKind APPLET_CONTROLLER;   // applet_controller.c: the controller applet (hid's)
 
 // IApplicationProxy 11 GetLibraryAppletCreator's object.

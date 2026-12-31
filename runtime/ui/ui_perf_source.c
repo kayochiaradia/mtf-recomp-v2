@@ -6,8 +6,15 @@
 #include "base/step_rate.h"
 #include "base/step_settings.h"
 #include "platform/platform.h"
+#include "services/net_match.h"
 
 static int frames(PerfFrame *out, int cap) { return perf_frames_copy(out, cap); }
+static int room(int *ping_ms, int *stalled) {
+    NetMatch n;
+    if (!net_match_now(&n)) return 0;
+    *ping_ms = n.ping_ms, *stalled = n.stalled;
+    return 1;
+}
 static float gpu_ms(uint64_t frame) { return gfx_perf()->frame_gpu_ms(frame); }
 static uint64_t pipelines(void) { return gfx_perf()->pipelines_made(); }
 static int counters(GfxPerfCounters *c) { return gfx_perf()->counters(c); }
@@ -31,6 +38,6 @@ static int pace(void) {
 
 const UiPerfSource *ui_perf_source(void) {
     static const UiPerfSource s = {frames,          gpu_ms, pipelines, counters, ma_gpu_memory, ram,
-                                   plat_process_cpu_ns, plat_cpu_count, pace};
+                                   plat_process_cpu_ns, plat_cpu_count, pace, room};
     return &s;
 }

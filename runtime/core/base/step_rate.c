@@ -146,8 +146,9 @@ static int decide_as(int number) {
 void step_rate_kind(uint64_t adventure, uint64_t special, uint32_t kind, uint32_t mode, uint32_t flags,
                     uint32_t replay) {
     if (!(replay & 0xff)) g_next = -1;
-    // the modes of a match without rules of its own: none set, 0-3, 0xB, and the two of 0xF and 0x10
-    int m = (int32_t)mode, plain = m >= -1 && (m <= 3 || m == 0xb || m == 0xf || m == 0x10);
+    // the modes of a match without rules of its own: none set, 0-3 and 0xB. Swing (0xF, 0x10) stays at 60: the game
+    // reads a swing from the controller's last three directions, kept one a step (NRO+0x111A440)
+    int m = (int32_t)mode, plain = m >= -1 && (m <= 3 || m == 0xb);
     int ordinary = !adventure && !special && kind == 0x14 && plain && !(flags & 0x8000);
     if (__atomic_exchange_n(&g_ordinary, ordinary, __ATOMIC_ACQ_REL) != ordinary)
         rt_log("step-rate: %s match (kind %#x, mode %#x, flags %#x%s%s): %s", ordinary ? "an ordinary" : "a special",
@@ -277,6 +278,25 @@ uint32_t step_rate_count_bits(uint32_t sum, uint32_t old) {
     if (worth == 64) return sum;
     double n = part_float(old), speed = part_float(sum) - n;
     return part_bits(step_rate_tick() || n == 0 ? n + speed * 64.0 / worth : n);
+}
+
+// doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+// "Is the game slower than normal" is asked of the game's own speed, not of the part of a step the runtime stored.
+uint32_t step_rate_own_bits(uint32_t speed) { return speed == g_speed_part ? g_speed : speed; }
+
+// doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+uint32_t step_rate_moved_bits(uint32_t sum, uint32_t added, uint32_t old) {
+    int worth = step_rate_worth();
+    return worth == 64 ? sum : part_bits(part_float(old) + part_float(added) * worth / 64.0);
+}
+
+// doc: docs/dev/reference/audio.md#sounds-by-the-step
+int rt_sound_tick = 1;                   // atomic: the counts of the pass of the sound under way move
+static _Thread_local int t_sound_sent;   // the pass that begins next in this thread is a step's
+void step_rate_sound_sent(void) { t_sound_sent = 1; }
+void step_rate_sound_begin(void) {
+    __atomic_store_n(&rt_sound_tick, !t_sound_sent || step_rate_tick(), __ATOMIC_RELEASE);
+    t_sound_sent = 0;
 }
 
 // doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step

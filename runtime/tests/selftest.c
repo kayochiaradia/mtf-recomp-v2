@@ -28,7 +28,7 @@ extern const uint64_t synth_fn_count;
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_mods[], st_blob[],
     st_network[], st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_dsu[],
     st_switch2[], st_audio[], st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_neural[], st_vk_fsr[], st_vk_xess[], st_framegen[], st_vk_parts[], st_vk_temporal[], st_vk_scene[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
-    st_camera_math[], st_ui[], st_perf[], st_prof[], st_app[], st_present[], st_latency[], st_applet[], st_dispatch[], st_folders[], st_nvn_probe[], st_object_history[], st_step[], st_light[];
+    st_camera_math[], st_ui[], st_perf[], st_prof[], st_app[], st_present[], st_latency[], st_applet[], st_dispatch[], st_folders[], st_nvn_probe[], st_object_history[], st_step[], st_light[], st_hits[], st_pad_sounds[];
 // Run cpu-account before the many Vulkan device restarts fill the 512 ended-thread rows.
 // doc: docs/dev/reference/memory-budget.md#how-to-test-it
 static const SelfTest *const GROUPS[] = {st_network, st_base,  st_memory,   st_sync,     st_threads,  st_guest,       st_ipc,
@@ -38,7 +38,7 @@ static const SelfTest *const GROUPS[] = {st_network, st_base,  st_memory,   st_s
                                          st_account, st_vk,    st_vk_view, st_vk_dlss, st_vk_neural, st_vk_fsr, st_vk_xess, st_framegen, st_vk_parts,
                                          st_vk_temporal, st_vk_scene, st_vk_pack, st_vk_pools, st_vk_prefetch,
                                          st_camera_math, st_settings, st_ui,    st_perf,     st_prof,     st_app,         st_present, st_latency,
-                                         st_applet, st_dispatch, st_folders, st_nvn_probe, st_object_history, st_step, st_light};
+                                         st_applet, st_dispatch, st_folders, st_nvn_probe, st_object_history, st_step, st_light, st_hits, st_pad_sounds};
 
 int st_failures, st_checks;
 static const char *g_only;
@@ -152,6 +152,28 @@ static void selftest_main_thread(Cpu *c) {
     }
     rt_say("selftest: %d tests, %d checks, %d failed", ran, st_checks, st_failures);
     kern_exit_process(st_failures ? 1 : 0, st_failures ? "self-tests failed" : "self-tests passed");
+}
+
+// The tests' folders beside the program have fixed names and some of their files stay open to the end, so two runs of
+// one program at a time break each other. The second waits here for the first; 1 when this run is the only one.
+// doc: docs/dev/reference/kernel.md#self-tests
+int selftest_alone(void) {
+    enum { WAIT_S = 100, STEP_MS = 200 };   // a whole run takes about 70 s (2026-12-30)
+    char path[1100];
+    if (!plat_exe_dir(path, 1000)) return 0;
+    strcat(path, "/selftest.lock");
+    for (int waited = 0, taken = 0, refused = 0; waited <= WAIT_S * 1000; waited += STEP_MS) {
+        if (plat_file_lock(path, &taken)) return 1;   // held until the process ends
+        // refused once or twice is Windows removing the first run's file as it ends
+        if (!taken && ++refused == 5) {
+            rt_say("selftest: cannot write %s: is the folder read-only?", path);
+            return 0;
+        }
+        if (!waited && taken) rt_say("selftest: another run of this program is under way; waiting for it to end");
+        plat_sleep_ns(STEP_MS * 1000000ull);
+    }
+    rt_say("selftest: the other run did not end in %d s; run this one again after it", WAIT_S);
+    return 0;
 }
 
 int selftest_main(const char *only) {

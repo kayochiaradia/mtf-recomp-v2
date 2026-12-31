@@ -1865,7 +1865,7 @@ static void small_result_frames(Cap *c) {
 // One of the captures above replayed with every pass boundary a submission: want[k] is the drawn half's colour in
 // readback k, the other half the clear's red.
 static void replay_case(const char *name, void (*frames)(Cap *), const uint32_t want[3]) {
-    if (st_vk_skipped("gfx-vk-replay-mirror-sync")) return;
+    if (st_vk_skipped(name)) return;
     char why[512], dir[1000], path[1100];
     CHECK(st_folder(name, dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
@@ -1903,6 +1903,70 @@ static void replay_case(const char *name, void (*frames)(Cap *), const uint32_t 
     }
     if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
     gfx_host_set(NULL);
+}
+
+// Picture 1: the left half drawn blue, a green square put on the picture's middle, then the left half drawn with the
+// middle pixel of the target itself. Pictures 2 and 3: stencil 0x35 everywhere, its high bits cleared to 0xC0, drawn
+// where the stencil is 0xC5, then where its low bits are 5.
+#define DS_VIEW 9
+static void target_frames(Cap *c) {
+    float quad[4][2] = {{-1, -1}, {0, -1}, {-1, 1}, {0, 1}};
+    memory(c, VP_VTX, quad, sizeof quad);
+    uint64_t size;
+    texview(c, DS_VIEW, 64, 64, B + 0x60000, NVN_FORMAT_DEPTH24_STENCIL8, &size);
+    NvnDescriptor own = {NVN_DESC_TEXTURE, RT_VIEW, {0}};
+    memory(c, A + 0x10000 + 6 * 32, &own, sizeof own);
+    static const uint64_t out[3] = {READBACK, READBACK2, READBACK3};
+    for (uint32_t f = 0; f < 3; f++) {
+        memory(c, A + 0x2300, SMALL_COLOUR[f ? 1 : 0], sizeof SMALL_COLOUR[0]);
+        g_nops = g_count = 0;
+        OP(SetTexturePool, A + 0x10000, 16ull);
+        OP(SetSamplerPool, A + 0x11000, 16ull);
+        OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, f ? (uint64_t)DS_VIEW : 0ull);
+        OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+        OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+        OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+        OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+        OP(BindVertexAttribState, 1ull, ((uint64_t)NVN_FORMAT_RG32F << 21) | (1ull << 6));
+        OP(BindVertexStreamState, 1ull, 8ull);
+        OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+        OP(BindUniformBuffer, 1ull, 0ull, A + 0x2300, 32ull);
+        if (f) {
+            OP(ClearDepthStencil, f2(1, 0), 1ull, 0x35ull, 0xffull);
+            OP(ClearDepthStencil, f2(1, 0), 0ull, 0xc0ull, 0xf0ull);
+            OP(BindDepthStencilState, 0x1113111300000084ull);   // no depth test; stencil EQUAL, nothing written
+            OP(SetStencilRef, (uint64_t)NVN_FACE_FRONT_AND_BACK, f == 1 ? 0xc5ull : 0x05ull);
+            OP(SetStencilValueMask, (uint64_t)NVN_FACE_FRONT_AND_BACK, f == 1 ? 0xffull : 0x0full);
+        }
+        OP(DrawArrays, 5ull, 0ull, 4ull);
+        if (!f) {
+            OP(ClearTexture, (uint64_t)RT_VIEW, i2(28, 28), i2(0, 8), i2(8, 1), f2(0, 1), f2(0, 1), 15ull);   // green
+            OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);   // the texture's middle
+            OP(BindTexture, 1ull, 0ull, 6ull | 3ull << 20);
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+        }
+        OP(Barrier, 0ull);
+        OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), out[f], 0ull);
+        submit_present(c, f + 1ull);
+    }
+    uint64_t frames = 3;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+// doc: docs/dev/reference/vk-backend.md#a-draw-that-reads-its-own-target
+static void t_vk_own_target(Cpu *c) {
+    (void)c;
+    VkTexView target = {.image = (VkImage)(uintptr_t)8, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .layers = 1, .levels = 1,
+                        .samples = 1, .type = VK_IMAGE_VIEW_TYPE_2D}, read = target;
+    CHECK(vk_feedback_same(&read, &target));
+    read.base_level = 1;                    // another level of the image, as a mip chain is made
+    CHECK(!vk_feedback_same(&read, &target));
+    read = target, read.levels = 4;
+    CHECK(!vk_feedback_same(&read, &target));
+    read = target, read.image = (VkImage)(uintptr_t)16;
+    CHECK(!vk_feedback_same(&read, &target));
+    static const uint32_t want[3] = {0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
+    replay_case("gfx-vk-own-target", target_frames, want);
 }
 
 static void mirror_granule_case(void) {
@@ -2198,6 +2262,7 @@ const SelfTest st_vk[] = {
     {"gfx-vk-view-ids", NULL, t_vk_view_ids},
     {"gfx-vk-prewarm", NULL, t_vk_prewarm},
     {"gfx-vk-viewport-fix", NULL, t_vk_viewport_fix},
+    {"gfx-vk-own-target", NULL, t_vk_own_target},
     {"gfx-vk-tex-release", NULL, t_vk_tex_release},
     {"gfx-vk-mem-holes", NULL, t_vk_mem_holes},
     {"vk-mem-times", NULL, t_vk_mem_times},

@@ -1,4 +1,4 @@
-// Resolve a single verified view while the linear image is still the game's source of light.
+// Resolve each verified view while the linear image is still the game's source of light.
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 #include <math.h>
 #include <string.h>
@@ -23,15 +23,14 @@ typedef struct {
     VkPostImage color, depth, motion, output;
     VkBuf packed;
     VkExtent2D render, display;
-    uint64_t submission;
+    uint64_t submission, last_ns;
 } Targets;
-static Targets targets;
+static Targets views[SCENE_VIEWS];
 static struct {
     VkDescriptorSetLayout bindings;
     VkPipelineLayout layout;
     VkPipeline program;
     VkSampler nearest;
-    uint64_t last_ns;
     int attempted;
 } vectors;
 
@@ -64,43 +63,48 @@ int vk_scene_gpu_prepare(void) {
 }
 
 // The last job that used the targets goes on with them; they are destroyed once it completed (vk_retire.c).
-static void release(void) {
-    uint64_t job = targets.submission;
-    vk_retire_image(&targets.color, job);
-    vk_retire_image(&targets.motion, job);
-    vk_retire_image(&targets.depth, job);
-    vk_retire_image(&targets.output, job);
-    vk_retire_buffer(&targets.packed, job);
-    targets = (Targets){0};
+static void release(Targets *t) {
+    uint64_t job = t->submission;
+    vk_retire_image(&t->color, job);
+    vk_retire_image(&t->motion, job);
+    vk_retire_image(&t->depth, job);
+    vk_retire_image(&t->output, job);
+    vk_retire_buffer(&t->packed, job);
+    *t = (Targets){0};
 }
 
-static int allocate(VkRec *r, VkExtent2D render, VkExtent2D display) {
-    if (!memcmp(&targets.render, &render, sizeof render) && !memcmp(&targets.display, &display, sizeof display)) return 1;
-    if (targets.submission && targets.submission == r->job->seq) return 0;
-    release();
+void vk_scene_gpu_release(unsigned index) {
+    if (views[index].render.width) release(&views[index]);
+    vk_neural_release(index);
+}
+
+static int allocate(VkRec *r, Targets *t, VkExtent2D render, VkExtent2D display) {
+    if (!memcmp(&t->render, &render, sizeof render) && !memcmp(&t->display, &display, sizeof display)) return 1;
+    if (t->submission && t->submission == r->job->seq) return 0;
+    release(t);
     uint32_t w = render.width, h = render.height;
     VkImageUsageFlags rw = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageUsageFlags depth = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     VkDeviceSize bytes = (VkDeviceSize)w * h * sizeof(float);
     if (bytes > g_vk.props.limits.maxStorageBufferRange ||
-        !vk_post_make(&targets.color, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, rw) ||
-        !vk_post_make(&targets.motion, w, h, VK_FORMAT_R16G16_SFLOAT, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
-        !vk_post_make(&targets.depth, w, h, VK_FORMAT_D32_SFLOAT, depth) ||
-        !vk_post_make(&targets.output, display.width, display.height, vk_view_scene_format(), rw) ||
-        !vk_buf_make(&targets.packed, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        !vk_post_make(&t->color, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, rw) ||
+        !vk_post_make(&t->motion, w, h, VK_FORMAT_R16G16_SFLOAT, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !vk_post_make(&t->depth, w, h, VK_FORMAT_D32_SFLOAT, depth) ||
+        !vk_post_make(&t->output, display.width, display.height, vk_view_scene_format(), rw) ||
+        !vk_buf_make(&t->packed, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "scene depth")) {
-        release();
+        release(t);
         vk_exec_once("scene targets", "vk scene: failed to allocate %ux%u temporal inputs", w, h);
         return 0;
     }
-    targets.render = render, targets.display = display;
-    vk_post_start(r->cb, targets.color.img, VK_IMAGE_ASPECT_COLOR_BIT);
-    vk_post_start(r->cb, targets.motion.img, VK_IMAGE_ASPECT_COLOR_BIT);
-    vk_post_start(r->cb, targets.depth.img, VK_IMAGE_ASPECT_DEPTH_BIT);
-    vk_post_start(r->cb, targets.output.img, VK_IMAGE_ASPECT_COLOR_BIT);
-    rt_log("vk scene: linear %ux%u, D32 depth, RG16F vectors -> %ux%u before tone mapping", w, h, display.width,
-           display.height);
+    t->render = render, t->display = display;
+    vk_post_start(r->cb, t->color.img, VK_IMAGE_ASPECT_COLOR_BIT);
+    vk_post_start(r->cb, t->motion.img, VK_IMAGE_ASPECT_COLOR_BIT);
+    vk_post_start(r->cb, t->depth.img, VK_IMAGE_ASPECT_DEPTH_BIT);
+    vk_post_start(r->cb, t->output.img, VK_IMAGE_ASPECT_COLOR_BIT);
+    rt_log("vk scene: view %u: linear %ux%u, D32 depth, RG16F vectors -> %ux%u before tone mapping",
+           (unsigned)(t - views), w, h, display.width, display.height);
     return 1;
 }
 
@@ -111,19 +115,19 @@ static ViewSurface surface(VkPostImage p, VkFormat fmt, VkExtent2D size) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#camera-mathematics
-static void prepare(VkRec *r, const SceneEval *e, VkImageView depth, VkImageView objects, int ready) {
+static void prepare(VkRec *r, const Targets *t, const SceneEval *e, VkImageView depth, VkImageView objects, int ready) {
     const SceneFrame *f = e->frame;
     CameraReprojection map = {0};
     if (e->previous) camera_reprojection(e->previous, &f->camera, &map);
     VkDescriptorBufferInfo matrices = {.range = sizeof map};
     VkDeviceSize align = g_vk.props.limits.minUniformBufferOffsetAlignment;
     memcpy(vk_arena_get(r->job->arena, sizeof map, align, &matrices.buffer, &matrices.offset), &map, sizeof map);
-    VkDescriptorBufferInfo packed = {targets.packed.buf, 0, targets.packed.size};
+    VkDescriptorBufferInfo packed = {t->packed.buf, 0, t->packed.size};
     VkDescriptorImageInfo images[BINDINGS] = {
         [0] = {vectors.nearest, depth, VK_IMAGE_LAYOUT_GENERAL},
-        [1] = {VK_NULL_HANDLE, targets.motion.view, VK_IMAGE_LAYOUT_GENERAL},
+        [1] = {VK_NULL_HANDLE, t->motion.view, VK_IMAGE_LAYOUT_GENERAL},
         [3] = {vectors.nearest, vk_scale_light(f->color.view), VK_IMAGE_LAYOUT_GENERAL},
-        [4] = {VK_NULL_HANDLE, targets.color.view, VK_IMAGE_LAYOUT_GENERAL},
+        [4] = {VK_NULL_HANDLE, t->color.view, VK_IMAGE_LAYOUT_GENERAL},
         [6] = {vectors.nearest, objects, VK_IMAGE_LAYOUT_GENERAL},
     };
     VkDescriptorSet set = vk_job_descriptor_set(r->job, vectors.bindings);
@@ -133,7 +137,7 @@ static void prepare(VkRec *r, const SceneEval *e, VkImageView depth, VkImageView
             .dstBinding = i, .descriptorCount = 1, .descriptorType = types[i], .pImageInfo = &images[i],
             .pBufferInfo = i == 2 ? &matrices : &packed};
     vkUpdateDescriptorSets(g_vk.dev, BINDINGS, writes, 0, NULL);
-    uint32_t w = targets.render.width, h = targets.render.height;
+    uint32_t w = t->render.width, h = t->render.height;
     VkExtent2D src = f->scaled ? f->render : f->color.rect.extent;
     MotionPush push = {{f->depth.rect.offset.x, f->depth.rect.offset.y}, {(int)w, f->viewport.height < 0 ? -(int)h : (int)h},
                        {f->jitter.pixels[0], f->jitter.pixels[1]}, {f->viewport.minDepth, f->viewport.maxDepth},
@@ -146,23 +150,23 @@ static void prepare(VkRec *r, const SceneEval *e, VkImageView depth, VkImageView
     vk_exec_barrier(r->cb);
     // Vulkan storage images cannot write D32. The copy preserves the sampled float, with no stencil alias.
     VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-    vkCmdCopyBufferToImage(r->cb, targets.packed.buf, targets.depth.img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    vkCmdCopyBufferToImage(r->cb, t->packed.buf, t->depth.img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     vk_exec_barrier(r->cb);
 }
 
-static ViewInput inputs(const SceneEval *e) {
+static ViewInput inputs(Targets *t, const SceneEval *e) {
     const SceneFrame *f = e->frame;
     const TemporalCamera *c = &f->camera;
-    VkExtent2D render = targets.render;
+    VkExtent2D render = t->render;
     uint64_t now = plat_now_ns();
-    float ms = vectors.last_ns && now > vectors.last_ns && e->cut == VIEW_CONTINUOUS ?
-        fminf(250, (float)(now - vectors.last_ns) * 1e-6f) : 1000.0f / 60;
-    vectors.last_ns = now;
+    float ms = t->last_ns && now > t->last_ns && e->cut == VIEW_CONTINUOUS ?
+        fminf(250, (float)(now - t->last_ns) * 1e-6f) : 1000.0f / 60;
+    t->last_ns = now;
     return (ViewInput){
-        .color = surface(targets.color, VK_FORMAT_R16G16B16A16_SFLOAT, render),
-        .depth = surface(targets.depth, VK_FORMAT_D32_SFLOAT, render),
-        .output = surface(targets.output, vk_view_scene_format(), targets.display),
-        .motion = surface(targets.motion, VK_FORMAT_R16G16_SFLOAT, render),
+        .color = surface(t->color, VK_FORMAT_R16G16B16A16_SFLOAT, render),
+        .depth = surface(t->depth, VK_FORMAT_D32_SFLOAT, render),
+        .output = surface(t->output, vk_view_scene_format(), t->display),
+        .motion = surface(t->motion, VK_FORMAT_R16G16_SFLOAT, render),
         .planes = isinf(c->far_plane) ? VIEW_INFINITE_FAR : VIEW_FINITE_FAR,
         .near_plane = (float)c->near_plane, .far_plane = (float)c->far_plane,
         .vertical_fov = (float)c->vertical_fov, .meters_per_unit = 1, .delta_ms = ms,
@@ -210,6 +214,7 @@ void vk_scene_gpu_fallback(VkRec *r, const SceneFrame *f) {
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 int vk_scene_gpu_evaluate(VkRec *r, const SceneEval *e) {
     const SceneFrame *f = e->frame;
+    Targets *t = &views[f->index];
     // A warm-up frame with an outstanding solid variant keeps the full, unjittered original.
     // On a continuous jittered frame an unseen object has no previous pose and uses camera motion.
     if (!f->jittered && vk_objects_waiting()) goto unavailable;
@@ -234,15 +239,15 @@ int vk_scene_gpu_evaluate(VkRec *r, const SceneEval *e) {
         goto unavailable;
     }
     vk_exec_end_pass(r);
-    if (!allocate(r, f->render, display)) goto unavailable;
-    targets.submission = r->job->seq;
+    if (!allocate(r, t, f->render, display)) goto unavailable;
+    t->submission = r->job->seq;
     vk_exec_barrier(r->cb);
     int ready;
     VkImageView objects = vk_objects_vectors(r, f->scaled ? f->render : f->depth.extent, &ready);
     if (!objects) goto unavailable;
-    prepare(r, e, vk_scale_sample(z), objects, ready);
+    prepare(r, t, e, vk_scale_sample(z), objects, ready);
     vk_scale_finish(r, f);
-    ViewInput view = inputs(e);
+    ViewInput view = inputs(t, e);
     if (vk_scene_debug()) return publish(r, &view.color, &f->color);
     int ok = vk_view_scene(r->cb, &view);
     vk_exec_barrier(r->cb);
@@ -261,7 +266,7 @@ unavailable:
 void vk_scene_gpu_stop(void) {
     vk_neural_stop();
     if (!vectors.attempted) return;
-    release();
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) release(&views[i]);
     vkDestroyPipeline(g_vk.dev, vectors.program, NULL);
     vkDestroyPipelineLayout(g_vk.dev, vectors.layout, NULL);
     vkDestroyDescriptorSetLayout(g_vk.dev, vectors.bindings, NULL);

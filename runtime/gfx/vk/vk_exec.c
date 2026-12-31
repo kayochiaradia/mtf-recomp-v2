@@ -262,6 +262,7 @@ H(h_targets) {
     for (int i = 0; i < 8; i++) g_st.rt[i] = i < g_st.nrt ? (uint32_t)w[1 + i] : 0;
     g_st.zt = n >= 0 && n <= 8 ? (uint32_t)w[1 + n] : 0;
     r->targets_dirty = 1;
+    r->settled++;
 }
 static float f32w(uint64_t w) {
     float f;
@@ -361,6 +362,8 @@ H(h_copy_img) { UNUSED; g_st.copy_img = w[0]; }
 // doc: docs/dev/reference/vk-backend.md#barriers
 H(h_barrier) {
     (void)op, (void)w;
+    vk_trace_log("Barrier %#llx", (unsigned long long)w[0]);
+    r->settled++;
     vk_exec_end_pass(r);
     if (r->skip && r->ordered) __atomic_fetch_add(&g_barriers.repeated, 1, __ATOMIC_RELAXED);
     else order(r);
@@ -370,7 +373,7 @@ H(h_conservative) {
     UNUSED;
     if (w[0] & 1) vk_exec_once("conservative", "vk exec: conservative rasterization asked for: drawn without it");
 }
-H(h_xfer) { vk_exec_xfer(r, op); (void)w; }
+H(h_xfer) { r->settled++, vk_exec_xfer(r, op); (void)w; }
 
 H(h_dispatch) {
     (void)op;
@@ -630,6 +633,8 @@ void vk_exec_stats_log(void) {
 
 void vk_exec_destroy(void) {
     vk_blit_destroy();
+    vk_stencil_clear_destroy();
+    vk_feedback_destroy();
     vk_exec_state_destroy();
     g_ready = 0;
 }

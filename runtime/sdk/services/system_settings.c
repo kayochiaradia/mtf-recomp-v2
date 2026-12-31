@@ -61,6 +61,20 @@ int settings_language(void) {
     return i;
 }
 
+// The languages of the game's own list (NRO+0x1448B6C, 1.1.1), by the console's index. The game looks for the code it is
+// given there and keeps 0, Japanese, when it finds none (NRO+0x11FCBC0); a console never gives it such a code, as it
+// picks from the list in the title's control data, which a .nup does not carry.
+// doc: docs/dev/reference/services.md#the-games-language
+int settings_title_language(int system) {
+    switch (system) {
+        case 6: return 15;    // zh-CN, the older code of zh-Hans
+        case 9: return 17;    // pt: the game's only Portuguese is Brazil's
+        case 10: return 1;    // ru: none of the game's; American English, its first language outside Japan
+        case 11: return 16;   // zh-TW, the older code of zh-Hant
+        default: return system;
+    }
+}
+
 uint64_t settings_language_code(int index) {
     uint64_t code = 0;
     if (index < 0 || index >= SETTINGS_LANGUAGE_COUNT) return 0;

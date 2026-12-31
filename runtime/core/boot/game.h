@@ -13,6 +13,7 @@ typedef struct {
     const char *const *nro_sha;   // per slot: SHA-256 (hex) of the NRO lifted into it, or NULL
     int nmods;
     uint64_t lo, hi;              // the window the slots fill (memory/mem.h mem_init)
+    int match_step_sites;         // the generated code's calls at the end of a match's step (0: this version has none)
 } GameGlue;
 
 const GameGlue *game_glue(void);

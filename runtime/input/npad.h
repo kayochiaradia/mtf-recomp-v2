@@ -97,11 +97,13 @@ void npad_player1_look(NpadLook *out);
 // fn(ctx) runs after player 1's look changed, on the sampling thread at the end of its round (within 4 ms), outside
 // npad.c's lock: it may read the look; it must not block. 0 when NPAD_LOOK_OBSERVERS are registered already.
 int npad_look_observe(void (*fn)(void *ctx), void *ctx);
-// The device on npad No1 (its whole controller, or the Joy-Con of a split pair the game left there; NULL: none), for
-// HD rumble's routing (pad_hd.c), and a count that moves whenever it changes, read without the lock to notice a change
-// cheaply. Any thread; the device is only compared, never called, by such a reader.
-const PadDevice *npad_player1_device(void);
-uint32_t npad_player1_changes(void);
+#define PLAYER_NPADS 8   // No1..No8: the npads a controller can be given (Handheld and Other are not)
+// The device on each of No1..No8 (its whole controller, or the Joy-Con of a split pair the game left there; NULL:
+// none), for HD rumble's routing (pad_hd.c), and a count that moves whenever one changes, read without the lock to
+// notice a change cheaply. Any thread; the devices are only compared, never called, by such a reader.
+void npad_player_devices(const PadDevice *out[PLAYER_NPADS]);
+int npad_player_of(const PadDevice *d);                          // the player's npad it is on (0: No1), -1 none
+uint32_t npad_player_changes(void);
 // Plays v[0] and v[1] on the left and right of player 1's controller, as the game's values for No1 would be played
 // (RenHDrum or the motors), unless the vibration setting is off: HD rumble's test vibration (pad_hd_page.c).
 void npad_player1_vibrate(const PadVibration v[2]);

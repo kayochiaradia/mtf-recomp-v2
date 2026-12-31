@@ -22,10 +22,12 @@
 #include "selftest.h"
 #include "stb_image.h"
 #include "ui/ui_applet.h"
+#include "ui/ui_frame.h"
 #include "ui/ui_hd.h"
 #include "ui/ui_input.h"
 #include "ui/ui_main.h"
 #include "ui/ui_menu.h"
+#include "ui/ui_raster.h"
 #include "ui/ui_render.h"
 #include "ui/ui_strings.h"
 #include "ui/ui_text.h"
@@ -193,8 +195,23 @@ static void t_menu(Cpu *c) {
     act(&m, UI_ACT_DEFAULT, 0);                                // X / Backspace: the game's default again
     CHECK(!strcmp(value_of(s, "fullscreen"), "0"));
     act(&m, UI_ACT_DOWN, 0);
-    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "present-mode"));   // V-Sync, in the next section
-    act(&m, UI_ACT_ACCEPT, 0);                                 // A on a choice row takes the next choice
+    CHECK(ui_menu_is_head(m.items[m.level[0].focus]));         // the next section's title
+    act(&m, UI_ACT_ACCEPT, 0);                                 // A closes it: its rows take no focus
+    CHECK(m.closed[ui_menu_head_id(m.items[m.level[0].focus])] == 1 && !ui_menu_focusable(&m, m.level[0].focus + 1));
+    act(&m, UI_ACT_RIGHT, 0);                                  // right opens it
+    act(&m, UI_ACT_DOWN, 0);
+    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "present-mode"));   // V-Sync, its first row
+    act(&m, UI_ACT_ACCEPT, 0);                                 // A on a choice row lists its values, on its own
+    CHECK(m.list_open && m.option == 0 && !strcmp(value_of(s, "present-mode"), "fifo"));
+    act(&m, UI_ACT_DOWN, 0);
+    act(&m, UI_ACT_BACK, 0);                                   // B closes the list: nothing changed
+    CHECK(!m.list_open && !m.want_close && !strcmp(value_of(s, "present-mode"), "fifo"));
+    act(&m, UI_ACT_ACCEPT, 0);
+    act(&m, UI_ACT_UP, 0);
+    CHECK_EQ(m.option, 0);                                      // it stops at its ends
+    act(&m, UI_ACT_DOWN, 0);
+    act(&m, UI_ACT_ACCEPT, 0);
+    CHECK(!m.list_open);
     CHECK(!strcmp(value_of(s, "present-mode"), "mailbox"));   // the default fifo (On) is the first; mailbox next
     CHECK_EQ(ui_menu_restart_count(&m), 0);                     // both live: nothing waits
     act(&m, UI_ACT_RESTORE_TAB, 0);
@@ -210,6 +227,13 @@ static void t_menu(Cpu *c) {
     act(&m, UI_ACT_TAB_NEXT, 0);                               // Sound
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "sound"));
     CHECK_EQ(focused_row(&m), cfg_menu_row(s, "volume"));      // its first row, live
+    uint32_t changes = m.changes;
+    act(&m, UI_ACT_ACCEPT, 0);                                 // A, or a click on its name: a slider does not move
+    CHECK_EQ(m.changes, changes);
+    cfg_store_load(s, ".");                                     // a settings file that cannot be written
+    act(&m, UI_ACT_LEFT, 0);
+    CHECK_EQ(m.changes, changes + 1);
+    CHECK(!strcmp(m.note, ui_str("ui.note.unsaved")));
     while (focused_row(&m) != cfg_menu_row(s, "audio-output") && m.level[0].focus < m.nitems - 1) act(&m, UI_ACT_DOWN, 0);
     act(&m, UI_ACT_RIGHT, 0);                                  // audio-output: a restart row
     CHECK_EQ(ui_menu_restart_count(&m), 1);
@@ -244,40 +268,52 @@ static void t_menu(Cpu *c) {
     cfg_store_free(s);
 }
 
-// ---- ui-menu-fit: no text of any page is cut or runs past the page's padding, and no help runs into the facts under
-// it, in every language of the list, at each menu size, in small to 4K windows (the view clips a label or a value
-// silently). Each row is focused (so it is in view) with each of its values in turn, a changed restart row with its
-// dot and Restart tag; every capability is answered yes, and a row's visibility rules are met first. The pages a link
-// opens too: the players' rows, the keys, the amiibo list, About and HD rumble's page (over a fake table of every
-// option our strings name); and the Upscaler's help with every engine state (over a fake upscaling back end).
+// ---- ui-menu-fit: no text of any page runs out of its place or of the window, and no help is taller than the help
+// card may grow, in every language of the list, at each menu size, in small to 4K windows. A name or a value longer
+// than its place is cut with an ellipsis (the help card shows it whole): those are counted in each language, and may
+// not become more (FIT_CUTS). Each row is focused (so it is in view) with each of its values in turn, a choice's list
+// is opened, every capability is answered yes, and a row's visibility rules are met first. The pages a link opens
+// too: the players' rows, the keys, the amiibo list, About and HD rumble's page (over a fake table of every option our
+// strings name); and the Upscaler's help with every engine state (over a fake upscaling back end).
 // doc: docs/dev/reference/ui.md#how-to-test-it
 static int has_all(void *ctx) {
     (void)ctx;
     return 1;
 }
 
-// Every recorded line and icon lies inside its clip and inside the page's padding, across, give or take 1.5 pixels
-// (glyphs and icons land on whole pixels). Each text that does not is told once, the first 24 of them.
+// Every recorded line and icon lies inside its clip and the window, across, give or take 1.5 pixels (glyphs and icons
+// land on whole pixels). Each text that does not is told once, the first 24 of them.
 static int all_fit(const UiList *l, const UiTextSeen *t, int n, const char *what) {
-    static char told[24][48];
+    static char told[24][sizeof t->text];
     static int ntold;
-    UiRect s = ui_screen(l);
-    float lo = ui_to_px_x(l, s.x + UI_PAD_X) - 1.5f, hi = ui_to_px_x(l, s.x + s.w - UI_PAD_X) + 1.5f;
     int ok = 1;
     for (int i = 0; i < n; i++) {
         const UiTextSeen *r = &t[i];
-        int cut = r->x0 < (float)r->clip0 - 1.5f || r->x1 > (float)r->clip1 + 1.5f, out = r->x0 < lo || r->x1 > hi;
-        if (!cut && !out) continue;
+        int out = r->x0 < (float)r->clip0 - 1.5f || r->x1 > (float)r->clip1 + 1.5f || r->x0 < -1.5f || r->x1 > (float)l->w + 1.5f;
+        if (!out) continue;
         ok = 0;
         int known = 0;
         for (int k = 0; k < ntold; k++) known |= !strcmp(told[k], r->text);
         if (known || ntold == 24) continue;
         snprintf(told[ntold++], sizeof told[0], "%s", r->text);
-        rt_say("selftest: ui-menu-fit: %s: \"%s\" %s (%.0f to %.0f px; %s %.0f to %.0f)", what, r->text,
-               cut ? "is cut by its clip" : "runs past the page's padding", r->x0, r->x1, cut ? "clip" : "page",
-               cut ? (float)r->clip0 : lo, cut ? (float)r->clip1 : hi);
+        rt_say("selftest: ui-menu-fit: %s: \"%s\" runs out of its place (%.0f to %.0f px; clip %d to %d)", what, r->text,
+               r->x0, r->x1, r->clip0, r->clip1);
     }
     return ok;
+}
+
+// The different texts cut with an ellipsis in one language at 1920 x 1080, medium and large.
+typedef struct {
+    char text[200][sizeof(((UiTextSeen *)0)->text)];
+    int n;
+} Cuts;
+
+static void count_cuts(Cuts *c, const UiTextSeen *t, int n) {
+    for (int i = 0; i < n; i++) {
+        int known = !t[i].cut;
+        for (int k = 0; k < c->n && !known; k++) known = !strcmp(c->text[k], t[i].text);
+        if (!known && c->n < 200) snprintf(c->text[c->n++], sizeof c->text[0], "%s", t[i].text);
+    }
 }
 
 // The row's rules met: each setting rule's row set to a value it accepts (capabilities: has_all).
@@ -346,34 +382,36 @@ static CfgStore *store_args(int argc, char **argv) {
 static int hd_item(UiMenu *m, int index);
 
 // The window sizes and menu sizes every page is drawn at, and what they found.
-static const float FIT_ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+static const float FIT_ZOOM[3] = {0.867f, 1.0f, 1.333f};   // menu-size small, medium, large
 static const uint32_t FIT_WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+#define FIT_CUTS 12   // the most texts a language may have cut at the medium size
 typedef struct {
     UiList l;
     const char *lang;
     int draws, tall;
+    Cuts cuts[2];   // at the medium size and the large
 } Fit;
 
-// The page as it is now, focused on item, drawn at every size: no line cut or past the padding, the detail pane's
-// help above its facts.
+// The page as it is now, focused on item, drawn at every size: every line in its place, the help in its card.
 static void fit_draw(Fit *f, UiMenu *m, int item, const char *what) {
     static UiTextSeen seen[400];
     char where[200];
     m->level[m->depth - 1].focus = item, m->follow = 1;
-    UiViewOptions vo = {0, "keyboard", 0};
+    UiViewOptions vo = {.family = "keyboard"};
     for (int zw = 0; zw < 3 * 5; zw++) {
         int z = zw / 5, w = zw % 5, n = 0;
         ui_list_begin(&f->l, FIT_WIN[w][0], FIT_WIN[w][1], FIT_ZOOM[z]);
         ui_text_record(seen, 400, &n);
         ui_view_draw(&f->l, m, &vo);
         ui_text_record(NULL, 0, NULL);
+        if (z && FIT_WIN[w][0] == 1920) count_cuts(&f->cuts[z - 1], seen, n);
         snprintf(where, sizeof where, "%s, %ux%u, size %d, %s", f->lang, FIT_WIN[w][0], FIT_WIN[w][1], z, what);
         CHECK(n > 0 && n < 400);
         CHECK(all_fit(&f->l, seen, n, where));
-        float room = ui_view_detail_room();   // the help above the facts, within the pane
+        float room = ui_view_help_room();   // the help within the height the help card may have
         CHECK(room >= -0.5f);
         if (room < -0.5f && f->tall++ < 24)
-            rt_say("selftest: ui-menu-fit: %s: the help runs %.0f units into the facts", where, -room);
+            rt_say("selftest: ui-menu-fit: %s: the help is %.0f units taller than its card may be", where, -room);
         f->draws++;
     }
 }
@@ -397,6 +435,12 @@ static void fit_rows(Fit *f, UiMenu *m, CfgStore *s, int page) {
             CHECK(item >= 0);   // shown: its rules hold
             snprintf(what, sizeof what, "row %s = %s", row->id, v[k] ? v[k] : "(link)");
             fit_draw(f, m, item, what);
+            if (k || row->kind == CFG_KIND_SLIDER || row->kind == CFG_KIND_TOGGLE || row->kind == CFG_KIND_LINK) continue;
+            ui_menu_act(m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 1);
+            CHECK(m->list_open);   // its values listed, the first one's own
+            snprintf(what, sizeof what, "row %s, its list", row->id);
+            fit_draw(f, m, item, what);
+            m->list_open = 0;
         }
         cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
     }
@@ -532,8 +576,10 @@ static void t_menu_fit(Cpu *c) {
     fh_reset(NULL);
     pad_hd_page_start(&(HdOptionsSource){.count = fh_count, .at = fh_at, .get = fh_get, .set = fh_set,
                                          .reset = fh_reset, .status = fh_status, .version = 0x000800});
-    Fit f = {0};
+    static Fit f;
+    memset(&f, 0, sizeof f);
     for (int g = 0; g < nlangs; g++) {
+        f.cuts[0].n = f.cuts[1].n = 0;
         f.lang = languages[g];
         ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
         for (unsigned value = 0; value <= 100; value += 50) {
@@ -565,6 +611,13 @@ static void t_menu_fit(Cpu *c) {
         ui_menu_free(&m);
         cfg_store_free(s);
         fit_upscale(&f);
+        for (int z = 0; z < 2; z++) {
+            rt_log("selftest: ui-menu-fit: %s: %d texts cut with an ellipsis at the %s size", f.lang, f.cuts[z].n,
+                   z ? "large" : "medium");
+            for (int k = 0; k < f.cuts[z].n; k++) rt_log("selftest: ui-menu-fit: %s %d: \"%s\"", f.lang, z, f.cuts[z].text[k]);
+        }
+        if (f.cuts[0].n > FIT_CUTS) rt_say("selftest: ui-menu-fit: %s: %d texts are cut (the log lists them)", f.lang, f.cuts[0].n);
+        CHECK(f.cuts[0].n <= FIT_CUTS);
     }
     pad_hd_page_stop();
     rt_log("selftest: ui-menu-fit: %d drawings checked", f.draws);
@@ -589,21 +642,27 @@ static void t_glyphs(Cpu *c) {
     snprintf(was, sizeof was, "%s", ui_strings_code());
     // the check sees what it is for: a code point no font has, Hangul outside the standard font, and 们 (simplified
     // only) outside the traditional one, so it comes from another font with Traditional Chinese first
-    CHECK(ui_font_face_of(0x10fffd) < 0);
-    CHECK(ui_font_face_of(0xd55c) != UI_FACE_STANDARD);
+    CHECK(ui_font_face_of(UI_FONT_STANDARD, 0x10fffd) < 0);
+    CHECK(ui_font_face_of(UI_FONT_STANDARD, 0xd55c) != UI_FACE_STANDARD);
     ui_fonts_prefer(UI_FACE_TC);
-    CHECK(ui_font_face_of(0x4eec) >= 0 && ui_font_face_of(0x4eec) != UI_FACE_TC);
-    CHECK_EQ(ui_font_face_of(0x9ad4), UI_FACE_TC);   // 體
+    CHECK(ui_font_face_of(UI_FONT_STANDARD, 0x4eec) >= 0 && ui_font_face_of(UI_FONT_STANDARD, 0x4eec) != UI_FACE_TC);
+    CHECK_EQ(ui_font_face_of(UI_FONT_STANDARD, 0x9ad4), UI_FACE_TC);   // 體
     const char *const *langs, *const *keys;
     int nlangs = ui_strings_languages(&langs), nkeys = ui_strings_keys(&keys), told = 0, chars = 0;
     for (int g = 0; g < nlangs; g++) {
         ui_strings_language(langs[g]);
         UiFace own = ui_strings_face();
         ui_fonts_prefer(own);
-        const UiGlyph *dots = ui_glyph(0x2026, 40, UI_REGULAR);
+        const UiGlyph *dots = ui_glyph(UI_FONT_STANDARD, 0x2026, 40, UI_REGULAR);
         UiFace expected = own == UI_FACE_STANDARD && strcmp(langs[g], "ja") ? UI_FACE_SC_EXT : own;
         CHECK(dots && dots->face == expected);
         CHECK(dots && (expected == UI_FACE_SC_EXT ? dots->oy > -8 : dots->oy < -12));
+        // the menu's own face draws the Latin letters and digits, but in Russian, whose words it cannot write
+        UiFace menu = strcmp(langs[g], "ru") ? UI_FACE_MENU : UI_FACE_STANDARD;
+        CHECK_EQ(ui_font_face_of(UI_FONT_MENU, 'a'), menu);
+        CHECK_EQ(ui_font_face_of(UI_FONT_MENU, '7'), menu);
+        CHECK_EQ(ui_glyph(UI_FONT_MENU, 'a', 40, UI_BOLD)->face, menu == UI_FACE_MENU ? UI_FACE_MENU_BOLD : menu);
+        CHECK_EQ(ui_font_face_of(UI_FONT_DISPLAY, 'M'), UI_FACE_DISPLAY);
         int before = told;
         for (int k = 0; k < nkeys; k++) {
             const char *s = ui_strings_text(g, k);
@@ -611,8 +670,11 @@ static void t_glyphs(Cpu *c) {
             for (uint32_t cp; (cp = ui_utf8_next(&s));) {
                 for (int up = 0; up < 2; up++) {
                     uint32_t x = up ? ui_upper(cp) : cp;
-                    int face = ui_font_face_of(x), bad = face < 0 || (x >= 0x2e80 && !name && face != (int)own);
+                    int face = ui_font_face_of(UI_FONT_STANDARD, x), bad = face < 0 || (x >= 0x2e80 && !name && face != (int)own);
                     chars++;
+                    // the accented Latin letters come from the face of the plain ones: no word mixes two
+                    if (x >= 0xc0 && x < 0x250 && ui_font_face_of(UI_FONT_MENU, x) != (int)menu && told++ < 24)
+                        rt_say("selftest: ui-glyphs: %s: %s: U+%04X is not in the menu's face", langs[g], keys[k], (unsigned)x);
                     if (bad && told++ < 24)
                         rt_say("selftest: ui-glyphs: %s: %s: U+%04X %s", langs[g], keys[k], (unsigned)x,
                                face < 0 ? "is in no font of the set" : "comes from another language's font");
@@ -754,7 +816,7 @@ static void t_menu_preset(Cpu *c) {
     CHECK(fonts);
     if (fonts) {
         static UiTextSeen seen[200];
-        UiViewOptions vo = {0, "keyboard", 0};
+        UiViewOptions vo = {.family = "keyboard"};
         UiList l = {0};
         int n = 0;
         ui_list_begin(&l, 1920, 1080, 1.0f);
@@ -786,6 +848,7 @@ static const HdOption UI_HD_OPTS[] = {
     {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, 1, 0},
     {"xbox_enabled", "HD Rumble on Xbox", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 4, 0, 0, -1, 0},
     {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+    {"trigger_strength", "Trigger strength", "", "", HD_OPT_INT, 0, 125, 25, 100, 2 | 4 | 32, 0, 0, -1, 0},
     {"future_row", "A row a newer core adds", "Its help.", "", HD_OPT_BOOL, 0, 1, 1, 0, 2, 0, 0, -1, 0},
 };
 #define UI_HD_N ((int)(sizeof UI_HD_OPTS / sizeof *UI_HD_OPTS))
@@ -813,12 +876,15 @@ static void t_hd_page(Cpu *c) {
     ui_strings_language("en");
     uh_reset(NULL);
     pad_hd_page_start(&(HdOptionsSource){.count = uh_count, .at = uh_at, .get = uh_get, .set = uh_set,
-                                         .reset = uh_reset, .status = uh_status, .version = 0x000800});
+                                         .reset = uh_reset, .status = uh_status, .version = 0x000901,
+                                         .fresh = 1});
     CfgStore *s = fresh_store();
     UiMenu m = {0};
     ui_menu_init(&m, s);
     int haptics = pad_hd_page_index("dualsense_haptics");
-    CHECK(haptics >= 0 && pad_hd_page_index("dualsense_hd_haptics") < 0 && !g_ui_hd[uh_index("dualsense_hd_haptics")]);
+    int plus = pad_hd_page_index("dualsense_hd_haptics"), strength = pad_hd_page_index("trigger_strength");
+    CHECK(haptics >= 0 && plus >= 0 && strength >= 0);
+    CHECK(!g_ui_hd[uh_index("dualsense_hd_haptics")] && !ui_hd_changed(plus));   // this game's default: off
     int page = -1;
     for (int p = 0; p < CFG_TABLE.npages; p++)
         if (!strcmp(CFG_TABLE.pages[p].id, "hd-rumble")) page = p;
@@ -834,24 +900,42 @@ static void t_hd_page(Cpu *c) {
     ui_hd_texts(&m, UI_HD_STATUS, label, sizeof label, value, sizeof value);
     CHECK(!strcmp(value, "Player 1's controller cannot play HD rumble: ordinary rumble"));   // the bridge's line, ours
     ui_hd_texts(&m, UI_HD_CREDIT, label, sizeof label, value, sizeof value);
-    CHECK(!strcmp(label, "Powered by RenHDrum 0.8.0"));
+    CHECK(!strcmp(label, "Powered by RenHDrum 0.9.1"));
     // the other controllers: the DualSense's card with Haptics and Strength, the Xbox
     // card; a row our strings do not know shows the core's English
     act(&m, UI_ACT_DOWN, 0);
-    CHECK(m.items[m.level[m.depth - 1].focus].index == UI_HD_OTHERS);
+    CHECK(m.items[m.level[m.depth - 1].focus].index == UI_HD_OTHERS);   // past the empty card's title, nothing to close
     act(&m, UI_ACT_ACCEPT, 0);
+    // a card closed hides its own rows, not the page's below it
+    int last = -1, below = hd_item(&m, UI_HD_ADVANCED);
+    for (int i = 0; i < below; i++)
+        if (ui_menu_is_head(m.items[i])) last = i;
+    CHECK(last >= 0 && m.item_head[below - 1] == last && m.item_head[below] == -1);
+    int id = ui_menu_head_id(m.items[last]);
+    m.closed[id] = 1;
+    CHECK(!ui_menu_focusable(&m, below - 1) && ui_menu_focusable(&m, below));
+    m.closed[id] = 0;
     int type = hd_item(&m, haptics), vol = hd_item(&m, pad_hd_page_index("dualsense_volume"));
     CHECK(type >= 0 && vol > type);
     CHECK(hd_item(&m, pad_hd_page_index("xbox_enabled")) >= 0 && hd_item(&m, pad_hd_page_index("gain")) < 0);
     CHECK(ui_hd_texts(&m, haptics, label, sizeof label, value, sizeof value) && !strcmp(value, ui_str("value.on")));
     ui_hd_texts(&m, pad_hd_page_index("future_row"), label, sizeof label, value, sizeof value);
     CHECK(!strcmp(label, "A row a newer core adds"));
-    // Disabling haptics hides its strength control. X restores haptics on the next gamepad round.
-    m.level[m.depth - 1].focus = type;
+    // HD Haptics+ is offered, off; the triggers' strength shows once it is on
+    CHECK(hd_item(&m, plus) >= 0 && hd_item(&m, strength) < 0);
+    m.level[m.depth - 1].focus = hd_item(&m, plus);
+    act(&m, UI_ACT_RIGHT, 0);
+    pad_hd_page_pump(0);
+    ui_menu_refresh(&m, 1);
+    CHECK(g_ui_hd[uh_index("dualsense_hd_haptics")] == 1 && hd_item(&m, strength) >= 0 && ui_hd_changed(plus));
+    // Disabling haptics hides its strength control and the whole chain under it: HD Haptics+, still on, and the
+    // triggers' strength. X restores haptics on the next gamepad round.
+    m.level[m.depth - 1].focus = hd_item(&m, haptics);
     act(&m, UI_ACT_RIGHT, 0);
     pad_hd_page_pump(1);
     ui_menu_refresh(&m, 1);
-    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 0 && g_ui_hd[uh_index("dualsense_hd_haptics")] == 0);
+    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 0 && g_ui_hd[uh_index("dualsense_hd_haptics")] == 1);
+    CHECK(hd_item(&m, plus) < 0 && hd_item(&m, strength) < 0);
     CHECK(hd_item(&m, pad_hd_page_index("dualsense_volume")) < 0 && ui_hd_changed(haptics));
     m.level[m.depth - 1].focus = hd_item(&m, haptics);
     act(&m, UI_ACT_DEFAULT, 0);
@@ -909,6 +993,22 @@ static void t_input(Cpu *c) {
     CHECK(acts_of(&in, &m, &d, 6, a) == 1 && a[0].kind == UI_ACT_DEFAULT);
     d.key[PLAT_KEY_BACKSPACE] = 0;
     CHECK_EQ(in.used, UI_USED_KEYBOARD);
+    // the keyboard's own controller presses the button of the same key: one action, the key's
+    static const struct { PlatKey key; uint64_t button; UiActKind act; } TWICE[] = {
+        {PLAT_KEY_ENTER, PAD_A, UI_ACT_ACCEPT}, {PLAT_KEY_BACKSPACE, PAD_B, UI_ACT_DEFAULT},
+        {PLAT_KEY_Q, PAD_L, UI_ACT_TAB_PREV}, {PLAT_KEY_E, PAD_ZL, UI_ACT_TAB_NEXT}};
+    for (size_t i = 0; i < sizeof TWICE / sizeof *TWICE; i++) {
+        d.key[TWICE[i].key] = 1, d.pad[1] = (UiPad){TWICE[i].button, 0, 0, 1, PAD_FAMILY_KEYBOARD};
+        CHECK(acts_of(&in, &m, &d, 7 + 2 * i, a) == 1 && a[0].kind == TWICE[i].act);
+        d.key[TWICE[i].key] = 0, d.pad[1].buttons = 0;
+        CHECK_EQ(acts_of(&in, &m, &d, 8 + 2 * i, a), 0);
+    }
+    m.dialog = UI_DLG_KEY;
+    d.key[PLAT_KEY_K] = 1, d.pad[1].buttons = PAD_B;
+    CHECK(acts_of(&in, &m, &d, 20, a) == 1 && a[0].kind == UI_ACT_KEY && a[0].arg == PLAT_KEY_K);
+    d.key[PLAT_KEY_K] = 0, d.pad[1] = (UiPad){0};
+    acts_of(&in, &m, &d, 21, a);
+    m.dialog = UI_DLG_NONE;
     // a held direction: once, then after 380 ms every 90 ms
     d.key[PLAT_KEY_DOWN] = 1;
     CHECK(acts_of(&in, &m, &d, 1000000000ull, a) == 1 && a[0].kind == UI_ACT_DOWN);
@@ -956,6 +1056,20 @@ static void t_input(Cpu *c) {
     CHECK(acts_of(&in, &m, &d, 2650000000ull, a) == 1 && a[0].kind == UI_ACT_BACK);
     d.key[PLAT_KEY_ESCAPE] = 0;
     m.dialog = UI_DLG_NONE;
+    // the open list of a row's values: the pointer moves its line, a click takes it
+    m.hits[0] = (UiHit){0, 0, 2000, 2000, UI_HIT_BACK, 0};
+    m.hits[1] = (UiHit){100, 100, 400, 46, UI_HIT_OPTION, 3};
+    m.nhits = 2, d.scale = 1, d.mouse = (PlatMouse){120, 110, 1, 0, 0};
+    CHECK(acts_of(&in, &m, &d, 2660000000ull, a) == 1 && a[0].kind == UI_ACT_OPTION_POINT && a[0].arg == 3);
+    CHECK_EQ(in.used, UI_USED_MOUSE);
+    d.mouse.buttons = 1;
+    CHECK(acts_of(&in, &m, &d, 2670000000ull, a) == 1 && a[0].kind == UI_ACT_OPTION && a[0].arg == 3);
+    d.mouse = (PlatMouse){900, 900, 1, 0, 0};
+    acts_of(&in, &m, &d, 2680000000ull, a);
+    d.mouse.buttons = 1;
+    CHECK(acts_of(&in, &m, &d, 2690000000ull, a) == 1 && a[0].kind == UI_ACT_BACK);   // outside: closes it
+    d.mouse.buttons = 0;
+    acts_of(&in, &m, &d, 2695000000ull, a);
     // the mouse: virtual units from pixels through the list's mapping; a click on a value's right arrow steps it
     m.hits[0] = (UiHit){100, 100, 400, 46, UI_HIT_ITEM, 5};
     m.hits[1] = (UiHit){460, 100, 30, 46, UI_HIT_RIGHT, 5};
@@ -1236,7 +1350,7 @@ static void t_appliers(Cpu *c) {
     SET("vk-serial", "1");
     CHECK_EQ(g_vkcfg.serial, 1);
     SET("menu-size", "large");
-    CHECK_EQ(ui_size_percent(), 125);
+    CHECK_EQ(ui_size_percent(), 133);
     SET("perf-monitor", "breakdown");   // the monitor's level, and its frame ring recording
     CHECK(ui_perf_mode() == UI_PERF_BREAKDOWN && perf_frames_on() == 1);
     SET("perf-position", "bottom-left");
@@ -1274,6 +1388,12 @@ static void t_text_breaks(Cpu *c) {
     CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one \ntwo", &p, 0), 2);
     CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one\n\ntwo\nthree", &p, 0), 4);
     CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "\none", &p, 0), 2);
+    // a path wider than the line goes on after a slash; a word without one keeps its line whole
+    static const char LONG[] = "in C:/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/cc";
+    UiTextLine at[4];
+    CHECK_EQ(ui_text_lines(&l, 300, LONG, &p, at, 4), 3);
+    CHECK(LONG[at[1].start] == 'C' && LONG[at[2].start - 1] == '/');
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 60, 20, 0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaa", &p, 0), 1);
     ui_list_free(&l);
 }
 
@@ -1399,7 +1519,7 @@ static void t_upscale(Cpu *c) {
     CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));   // shown, not this run's: not chosen
     g_up_answers = 0;
     CHECK_EQ(cfg_menu_set(s, up, "xess", why, sizeof why), CFG_SET_DONE);
-    CHECK(!strcmp(quality_text(&m, "native"), "XeSS Native AA · 1920 × 1080"));
+    CHECK(!strcmp(quality_text(&m, "native"), "Native AA · 1920 × 1080"));
     ui_menu_value_help(&m, q, text, sizeof text);
     CHECK(!strcmp(text, ui_str("ui.upscale.native.xess")));
     CHECK(!strcmp(quality_text(&m, "quality"), "Quality · 1129 × 635"));
@@ -1430,7 +1550,7 @@ static void t_upscale(Cpu *c) {
     cfg_set("upscaler", run[0], "upscale test"), cfg_set("upscale-quality", run[1], "upscale test");
     g_up[2].drawing = 1;
     CHECK_EQ(cfg_menu_set(s, up, "auto", why, sizeof why), CFG_SET_DONE);
-    CHECK(!strcmp(quality_text(&m, "native"), "XeSS Native AA · 1920 × 1080"));
+    CHECK(!strcmp(quality_text(&m, "native"), "Native AA · 1920 × 1080"));
     ui_menu_value_text(&m, up, text, sizeof text);
     CHECK(strstr(text, "XeSS") != NULL);
     g_up[2] = (GfxUpscaleStatus){0};
@@ -1442,7 +1562,7 @@ static void t_upscale(Cpu *c) {
     ui_menu_init(&mf, f);
     ui_menu_value_help(&mf, q, text, sizeof text);
     CHECK(!strcmp(text, ui_str("ui.upscale.native.fsr")));
-    CHECK(!strcmp(quality_text(&mf, "native"), "FSR Native AA · 1920 × 1080"));
+    CHECK(!strcmp(quality_text(&mf, "native"), "Native AA · 1920 × 1080"));
     CHECK(!strcmp(quality_text(&mf, "balanced"), "Balanced · 1129 × 635"));
     CHECK(!strcmp(quality_text(&mf, "ultra-performance"), "Ultra performance · 640 × 360"));
     ui_menu_value_help(&mf, q, text, sizeof text);
@@ -1503,7 +1623,130 @@ static void t_upscale(Cpu *c) {
     ui_strings_language(was);
 }
 
+// ---- ui-frame: the banner, the card, the help card and the hint bar in the windows Longshot's menu is checked in, at
+// the three sizes, with the bar shown, hidden and half way: inside the window, none over another, the rows inside the
+// card, the two cards' bottoms level; and the measures at the medium size in the windows the plan gives them for
+static int apart(UiRect a, UiRect b) {
+    return a.x + a.w <= b.x + 0.01f || b.x + b.w <= a.x + 0.01f || a.y + a.h <= b.y + 0.01f || b.y + b.h <= a.y + 0.01f;
+}
+
+static int inside(UiRect a, UiRect b) {
+    return a.x >= b.x - 0.01f && a.y >= b.y - 0.01f && a.x + a.w <= b.x + b.w + 0.01f && a.y + a.h <= b.y + b.h + 0.01f;
+}
+
+static void t_frame(Cpu *c) {
+    (void)c;
+    static const uint32_t WIN[6][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1080}, {2560, 1440}, {3440, 1440}};
+    UiList l = {0};
+    UiFrame f;
+    for (int k = 0; k < 6 * 3 * 3; k++) {
+        const uint32_t *w = WIN[k / 9];
+        ui_list_begin(&l, w[0], w[1], FIT_ZOOM[k / 3 % 3]);
+        CHECK_EQ(ui_frame_size(&l), (UiSize)(k / 3 % 3));
+        ui_frame(&l, (float)(k % 3) * 0.5f, &f);
+        CHECK(inside(f.banner, f.screen) && inside(f.card, f.screen) && inside(f.help, f.screen) && inside(f.rows, f.card));
+        CHECK(apart(f.card, f.help) && apart(f.card, f.banner) && apart(f.help, f.banner) && apart(f.card, f.bar) &&
+              apart(f.help, f.bar) && apart(f.banner, f.bar));
+        CHECK(fabsf(f.card.y + f.card.h - f.help.y - f.help.h) < 0.01f && f.help.w >= 500 && f.rows.h > 5 * UI_ROW_MIN);
+        CHECK(k % 3 ? inside(f.bar, f.screen) || k % 3 == 1 : f.bar.y >= f.screen.y + f.screen.h - 0.01f);
+    }
+    static const struct { uint32_t w, h; int banner, bar, card, help, edge; } AT[] = {
+        {1280, 720, 51, 32, 512, 480, 16}, {1920, 1080, 76, 48, 768, 720, 24}, {2560, 1440, 101, 64, 1024, 960, 32},
+        {3840, 2160, 151, 96, 1536, 1440, 48}, {3440, 1440, 101, 64, 1376, 960, 32}};
+    for (unsigned k = 0; k < sizeof AT / sizeof *AT; k++) {
+        ui_list_begin(&l, AT[k].w, AT[k].h, 1.0f);
+        ui_frame(&l, 1, &f);
+        const float px[] = {f.banner.h, f.bar.h, f.card.w, f.help.w, f.card.x - f.screen.x};
+        const int want[] = {AT[k].banner, AT[k].bar, AT[k].card, AT[k].help, AT[k].edge};
+        for (int i = 0; i < 5; i++) CHECK(fabsf(px[i] * l.scale - (float)want[i]) <= 1.01f);
+    }
+    ui_list_free(&l);
+}
+
+// ---- ui-look: what the drawing gives the mouse, with keys and with the pointer; what moves takes its time
+static int hits_of(const UiMenu *m, UiHitKind k) {
+    int n = 0;
+    for (int i = 0; i < m->nhits; i++) n += m->hits[i].kind == k;
+    return n;
+}
+
+static void t_look(Cpu *c) {
+    (void)c;
+    char why[256];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    CHECK(fonts);
+    if (!fonts) return;
+    ui_strings_language("en"), ui_fonts_prefer(ui_strings_face());
+    CfgStore *s = fresh_store();
+    UiMenu m = {0};
+    UiList l = {0};
+    ui_menu_init(&m, s);
+    ui_menu_refresh(&m, 1);
+    UiViewOptions keys = {.family = "keyboard"}, mouse = {.family = "keyboard", .pointer = 1, .mx = -1, .my = -1};
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    ui_view_draw(&l, &m, &keys);
+    CHECK_EQ(hits_of(&m, UI_HIT_TAB), m.ntabs);
+    CHECK(hits_of(&m, UI_HIT_ITEM) > 2 && hits_of(&m, UI_HIT_LEFT) == hits_of(&m, UI_HIT_RIGHT));
+    for (int i = 0; i < m.nhits; i++)   // nothing under the pointer outside the window's cards and banner
+        CHECK(m.hits[i].y + m.hits[i].h <= 1080 - UI_BAR_HEIGHT && m.hits[i].h > 0);
+    act(&m, UI_ACT_DOWN, 0);
+    act(&m, UI_ACT_DOWN, 0);
+    act(&m, UI_ACT_ACCEPT, 0);
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    ui_view_draw(&l, &m, &keys);         // the list open: only its lines and what closes it
+    UiOption opt[UI_MAX_OPTIONS];
+    int cur;
+    CHECK(m.list_open && hits_of(&m, UI_HIT_OPTION) == ui_menu_options(&m, m.level[0].focus, opt, UI_MAX_OPTIONS, &cur));
+    CHECK(hits_of(&m, UI_HIT_ITEM) == 0 && hits_of(&m, UI_HIT_TAB) == 0 && hits_of(&m, UI_HIT_BACK) == 1);
+    act(&m, UI_ACT_BACK, 0);
+    act(&m, UI_ACT_RESTORE_TAB, 0);
+    ui_view_draw(&l, &m, &keys);
+    CHECK(m.nhits == 2 && hits_of(&m, UI_HIT_ANSWER) == 2);
+    act(&m, UI_ACT_BACK, 0);
+    // the bar goes when the pointer is used, over UI_MOTION_NS; a clock of 0 has it there at once
+    const uint64_t t = 1000000000ull;
+    UiMotion a = {0};
+    CHECK(ui_motion(&a, 1, t) == 1);
+    CHECK(ui_motion(&a, 0, t) == 1);
+    float half = ui_motion(&a, 0, t + UI_MOTION_NS / 2);
+    CHECK(half > 0 && half < 0.5f);      // eased out: most of the way by half the time
+    CHECK(ui_motion(&a, 1, t + UI_MOTION_NS / 2) == half);   // turned back on its way: from where it is
+    CHECK(ui_motion(&a, 1, t + 2 * UI_MOTION_NS) == 1);
+    CHECK(ui_motion(&a, 0, 0) == 0);
+    ui_view_draw(&l, &m, &mouse);
+    CHECK(m.bar.to == 0);
+    // a see-through bar (the scroll bar's shape) drawn by the CPU rasteriser: no pixel gets it twice
+    static uint8_t rgb[64 * 400 * 3];
+    ui_list_begin(&l, 64, 400, 1.0f);
+    float k = 1 / l.scale;   // a pixel, in units
+    UiRect sc = ui_screen(&l);
+    ui_round_rect(&l, (UiRect){sc.x + 20 * k, sc.y + 10 * k, 6 * k, 380 * k}, 3 * k, UI_RGBA(255, 255, 255, 128));
+    ui_list_textures(&l, ui_atlas(), NULL);
+    OvList bar = ui_list_view(&l);
+    ui_raster(&bar, rgb, 64, 400, 64 * 3);
+    int most = 0;
+    for (size_t i = 0; i < sizeof rgb; i++) most = rgb[i] > most ? rgb[i] : most;
+    CHECK_EQ(most, 128);
+    // a title takes the focus only when it has something to close (the players' page has one that has not)
+    for (int p = 0; p < CFG_TABLE.npages; p++)
+        if (!strcmp(CFG_TABLE.pages[p].id, "players")) m.level[m.depth++] = (UiLevel){p, -1, 0};
+    ui_menu_refresh(&m, 1);
+    int empty = 0;
+    for (int i = 0; i + 1 < m.nitems; i++) {
+        int none = ui_menu_is_head(m.items[i]) && ui_menu_is_head(m.items[i + 1]);
+        empty += none;
+        if (ui_menu_is_head(m.items[i])) CHECK_EQ(ui_menu_focusable(&m, i), !none);
+    }
+    CHECK(empty > 0);
+    ui_list_free(&l);
+    ui_menu_free(&m);
+    cfg_store_free(s);
+}
+
 const SelfTest st_ui[] = {
+    {"ui-frame", NULL, t_frame},
+    {"ui-look", NULL, t_look},
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},

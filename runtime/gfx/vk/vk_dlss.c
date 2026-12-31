@@ -159,7 +159,9 @@ void vk_dlss_start(void) {
     name = !strcmp(cfg_str("upscaler"), "auto") ? "default" : cfg_str("dlss-model");
     preset = 0;
     if (strcmp(name, "default")) {
-        if (*name && !name[1] && strchr("efjklm", *name)) preset = (unsigned)(*name - 'a' + 1);
+        if (*name && !name[1] && strchr("jklm", *name)) preset = (unsigned)(*name - 'a' + 1);
+        else if (!strcmp(name, "e") || !strcmp(name, "f"))   // in a settings file from before 2026-12-30
+            rt_log("dlss: NVIDIA retired model %s: using the driver's default", name);
         else rt_log("dlss: unknown dlss-model '%s', using the driver's default", name);
     }
     suggested = (VkExtent2D){0};

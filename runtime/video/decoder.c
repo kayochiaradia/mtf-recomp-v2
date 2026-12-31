@@ -167,7 +167,9 @@ static void decode_thread(void *arg) {
         if (dt > d->st.decode_max_ns) d->st.decode_max_ns = dt;
         if (!ok) {
             d->st.errors++;
-            if (d->logged_errors++ < 8) rt_log("video: decoder %u: a packet failed to decode: %s", d->id, err);
+            if (!d->logged_errors++)
+                rt_say("video: a part of this movie cannot be shown, its file may be damaged (decoder %u: %s)", d->id, err);
+            else if (d->logged_errors <= 8) rt_log("video: decoder %u: a packet failed to decode: %s", d->id, err);
         }
         // libvpx without frame threading shows at most one picture a packet; the end-of-stream flag rides on the pictures
         // of the packet that carries it, or alone on an output of its own when that packet shows none.

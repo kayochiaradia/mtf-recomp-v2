@@ -98,6 +98,7 @@ typedef struct {
     VkImage post_input;
     int scene_effects;
     int rendering;                 // a dynamic render pass is open
+    uint32_t settled;              // the game's barriers, transfers and target changes so far (vk_feedback.c)
     int targets_dirty;             // the render targets changed since it was opened
     int skip;                      // --vk-barrier-skip in this job (0 while a frame is traced)
     int ordered;                   // nothing was recorded since the last full barrier
@@ -189,7 +190,16 @@ uint64_t vk_exec_passes(void);      // render passes opened so far
 // vk_exec_xfer.c
 void vk_exec_invalidate_graphics(VkRec *r);
 int vk_blit_r11(VkRec *r, const VkTexView *src, const VkTexView *dst, const VkImageBlit *b, VkFilter filter);
+VkShaderModule vk_blit_triangle(void);
 void vk_blit_destroy(void);
+// vk_stencil_clear.c: the bits of `mask` in the bound stencil target's rectangle. 0: not done (nothing recorded).
+int vk_stencil_clear(VkRec *r, VkRect2D rect, uint32_t value, uint32_t mask);
+void vk_stencil_clear_destroy(void);
+// vk_feedback.c: whether a sampled view is the colour target's own pixels; the view to sample instead, of a copy made
+// now, the pass closed (VK_NULL_HANDLE: no copy could be made).
+int vk_feedback_same(const VkTexView *sampled, const VkTexView *target);
+VkImageView vk_feedback_view(VkRec *r, const VkTexView *v, const VkTexView *target);
+void vk_feedback_destroy(void);
 void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, updates, reports, events
 
 // vk_viewport.c: a viewport past the device's limits (docs/dev/reference/vk-caps.md#viewport-limits). Heights keep

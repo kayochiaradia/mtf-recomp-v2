@@ -83,6 +83,21 @@ static void t_situations(Cpu *c) {
     put(local, "ready.json");
     folders_decide(inst, "", &f);
     CHECK(!strcmp(f.data, inst));
+    // a repair that stopped: ready.json is gone, the state of its steps names the same folder
+    dir_of("repair", inst, sizeof inst);
+    put(inst, FOLDERS_MARKER);
+    dir_of("repair/recompdata", managed, sizeof managed);
+    dir_of("repair/recompdata/game", data, sizeof data);
+    dir_of("repair/game", local, sizeof local);
+    put(data, "setup-state.json");
+    folders_decide(inst, NULL, &f);
+    CHECK(!strcmp(f.data, managed));
+    put(local, "setup-state.json");
+    folders_decide(inst, NULL, &f);
+    CHECK(!strcmp(f.data, inst));
+    put(data, "ready.json");
+    folders_decide(inst, NULL, &f);
+    CHECK(!strcmp(f.data, managed));
     // the marker wins: an installation made inside a checkout is an installation
     snprintf(nested, sizeof nested, "%s/build/install", co);
     CHECK(plat_mkdir_p(nested));

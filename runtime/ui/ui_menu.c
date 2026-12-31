@@ -28,8 +28,35 @@ int ui_menu_focusable(const UiMenu *m, int i) {
     if (i < 0 || i >= m->nitems) return 0;
     UiItem it = m->items[i];
     if (m->moving && it.kind != UI_IT_SEAT) return 0;
-    return it.kind != UI_IT_ORDER_HEAD && it.kind != UI_IT_SECTION && it.kind != UI_IT_FACT && it.kind != UI_IT_HD_HEAD &&
-           (it.kind != UI_IT_HD || ui_hd_focusable(it.index));
+    // a title over nothing of its own ("After a restart", which heads the players' sections) has nothing to close
+    if (ui_menu_is_head(it)) return i + 1 < m->nitems && m->item_head[i + 1] == i;
+    int head = m->item_head[i];
+    if (head >= 0 && m->closed[ui_menu_head_id(m->items[head])]) return 0;
+    return it.kind != UI_IT_FACT && (it.kind != UI_IT_HD || ui_hd_focusable(it.index));
+}
+
+int ui_menu_is_head(UiItem it) {
+    return it.kind == UI_IT_ORDER_HEAD || it.kind == UI_IT_SECTION || it.kind == UI_IT_HD_HEAD;
+}
+
+int ui_menu_head_id(UiItem it) {   // the table's sections first, then the few titles the menu makes itself
+    int id = it.kind == UI_IT_SECTION ? it.index : UI_HEADS - 16 + it.index + (it.kind == UI_IT_HD_HEAD ? 4 : 0);
+    return id >= 0 && id < UI_HEADS ? id : UI_HEADS - 1;
+}
+
+int ui_menu_has_default(const UiMenu *m, int i) {
+    if (i < 0 || i >= m->nitems) return 0;
+    UiItem it = m->items[i];
+    const CfgRow *r = it.kind == UI_IT_ROW ? &table(m)->rows[it.index] : NULL;
+    return r ? r->option >= 0 || r->preset : it.kind == UI_IT_KEY || it.kind == UI_IT_BUTTON ||
+                                             (it.kind == UI_IT_HD && it.index >= 0);
+}
+
+int ui_menu_has_change(const UiMenu *m, int i) {
+    if (i < 0 || i >= m->nitems) return 0;
+    UiItem it = m->items[i];
+    return it.kind == UI_IT_ROW ? table(m)->rows[it.index].kind != CFG_KIND_LINK :
+           ui_menu_is_head(it) || (it.kind == UI_IT_HD && ui_hd_control(m, it.index, NULL, NULL) != UI_HD_ACTION);
 }
 
 static void note(UiMenu *m, uint64_t now, const char *text) {
@@ -53,7 +80,7 @@ void ui_menu_free(UiMenu *m) { ui_pages_free(m); }
 void ui_menu_opened(UiMenu *m) {
     m->moving = 0;
     m->dialog = UI_DLG_NONE, m->restart_later = 0, m->want_close = m->want_restart = 0, m->note[0] = 0;
-    m->follow = 1;
+    m->follow = 1, m->list_open = 0;
 }
 
 // ---- the items of the page shown
@@ -79,7 +106,8 @@ static void table_items(UiMenu *m) {
 void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
     // Keep the same control selected if another row appears or disappears above it (e.g. scene scale).
     int old = top(m)->focus, keep = -1;
-    if (old >= 0 && old < m->nitems && m->items[old].kind == UI_IT_ROW) keep = m->items[old].index;
+    UiItem was_on = {0};
+    if (old >= 0 && old < m->nitems) was_on = m->items[old], keep = 1;
     m->nitems = 0;
     if (!strcmp(table(m)->pages[ui_menu_page(m)].id, "players")) {
         uint32_t was = m->seats.generation;
@@ -100,16 +128,27 @@ void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
     case UI_PAGE_HD: ui_hd_items(m); break;
     default: table_items(m); break;
     }
+    for (int i = 0, head = -1; i < m->nitems; i++) {
+        if (ui_menu_is_head(m->items[i])) head = i;
+        else if (m->items[i].kind == UI_IT_HD && m->items[i].index < 0) head = -1;   // the page's own rows, no card's
+        m->item_head[i] = (int16_t)(head == i ? -1 : head);
+    }
     UiLevel *l = top(m);
     if (keep >= 0)
         for (int i = 0; i < m->nitems; i++)
-            if (m->items[i].kind == UI_IT_ROW && m->items[i].index == keep) { l->focus = i; break; }
+            if (m->items[i].kind == was_on.kind && m->items[i].index == was_on.index) { l->focus = i; break; }
     if (!ui_menu_focusable(m, l->focus)) {   // the focused row went away (or none yet): the nearest one
-        int f = l->focus < 0 ? 0 : l->focus >= m->nitems ? m->nitems - 1 : l->focus;
+        int f = l->focus < 0 ? 0 : l->focus >= m->nitems ? m->nitems - 1 : l->focus, first = l->focus < 0;
         while (f < m->nitems && !ui_menu_focusable(m, f)) f++;
+        while (first && f + 1 < m->nitems && ui_menu_is_head(m->items[f]) && ui_menu_focusable(m, f + 1)) f++;   // a row, not its section's title
         if (f >= m->nitems)
             for (f = m->nitems - 1; f >= 0 && !ui_menu_focusable(m, f); f--) {}
         l->focus = f;
+    }
+    if (m->list_open) {   // its row went, or it has fewer values now
+        int cur, n = ui_menu_options(m, l->focus, NULL, 0, &cur);
+        if (!n) m->list_open = 0;
+        else if (m->option >= n) m->option = n - 1;
     }
     if (m->note[0] && now_ns >= m->note_until_ns) m->note[0] = 0;
 }
@@ -145,8 +184,8 @@ void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
     } else if (st.value_text) {
         snprintf(out, cap, "%s", ui_str(st.value_text));
     } else if (r->kind == CFG_KIND_CHOICE) {
-        CfgChoiceItem c[40];
-        int cur, n = choices(m, row, c, 40, &cur);
+        CfgChoiceItem c[UI_MAX_OPTIONS];
+        int cur, n = choices(m, row, c, UI_MAX_OPTIONS, &cur);
         snprintf(out, cap, "%s", cur >= 0 && cur < n ? (c[cur].label ? ui_str(c[cur].label) : c[cur].name) : st.value);
     }
     char label[160];
@@ -154,15 +193,33 @@ void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
     if (same(r->id, "low-latency") && same(st.value, "auto")) {
         const LatencyProvider *p = latency_provider();
         snprintf(out, cap, "%s", p == &latency_own ? ui_str("ui.latency.own") : p->name);
-    } else ui_upscale_value_text(m, row, label, out, cap);
+    } else ui_upscale_value_text(m, row, st.value, label, out, cap);
+}
+
+int ui_menu_options(UiMenu *m, int item, UiOption *out, int cap, int *cur) {
+    *cur = -1;
+    if (item < 0 || item >= m->nitems) return 0;
+    UiItem it = m->items[item];
+    if (it.kind == UI_IT_HD) return ui_hd_options(it.index, out, cap, cur);
+    if (it.kind != UI_IT_ROW) return 0;
+    const CfgRow *r = &table(m)->rows[it.index];
+    if (r->kind != CFG_KIND_CHOICE && r->kind != CFG_KIND_PRESET) return 0;
+    CfgChoiceItem c[UI_MAX_OPTIONS];
+    int n = choices(m, it.index, c, UI_MAX_OPTIONS, cur);
+    for (int i = 0; i < n && i < cap; i++) {
+        const char *label = c[i].label ? ui_str(c[i].label) : c[i].name;
+        snprintf(out[i].text, sizeof out[i].text, "%s", label);
+        ui_upscale_value_text(m, it.index, c[i].value, label, out[i].text, sizeof out[i].text);
+    }
+    return n;
 }
 
 void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap) {
     const CfgRow *r = &table(m)->rows[row];
     out[0] = 0;
     if (r->kind == CFG_KIND_CHOICE || r->kind == CFG_KIND_PRESET) {
-        CfgChoiceItem c[40];
-        int cur, n = choices(m, row, c, 40, &cur);
+        CfgChoiceItem c[UI_MAX_OPTIONS];
+        int cur, n = choices(m, row, c, UI_MAX_OPTIONS, &cur);
         if (cur >= 0 && cur < n && c[cur].help) snprintf(out, cap, "%s", ui_str(c[cur].help));
     }
     if (same(r->id, "low-latency") && latency_requested() && latency_provider() == &latency_own)
@@ -210,6 +267,10 @@ int ui_menu_restart_count(UiMenu *m) {
     return cfg_menu_restart_list(m->store, rows, 64);
 }
 
+static void say_unsaved(UiMenu *m, uint64_t now) {
+    if (cfg_store_unsaved(m->store)) note(m, now, ui_str("ui.note.unsaved"));
+}
+
 // A refusal's text: "[code] English sentence" from a module's check shows ui.refused.<code> in the menu's language;
 // without a code, or a code with no text, the sentence as it is.
 static void refusal(UiMenu *m, const char *why, uint64_t now) {
@@ -228,7 +289,7 @@ static void refusal(UiMenu *m, const char *why, uint64_t now) {
 int ui_menu_set(UiMenu *m, int row, const char *value, uint64_t now) {
     char why[256] = "";
     CfgSetResult r = cfg_menu_set(m->store, row, value, why, sizeof why);
-    if (r == CFG_SET_DONE) m->changes++;
+    if (r == CFG_SET_DONE) m->changes++, say_unsaved(m, now);
     else if (r == CFG_SET_BAD_VALUE) refusal(m, why, now);
     return r == CFG_SET_DONE;
 }
@@ -240,7 +301,8 @@ static void open_page(UiMenu *m, int page) {
     ui_pages_opened(m);
 }
 
-// One step of a row's value: dir -1 / +1 (a choice wraps around, a slider stops at its ends); 0: what A does.
+// One step of a row's value: dir -1 / +1 (a choice wraps around, a slider stops at its ends); 0: what A does
+// (nothing on a slider: a click on its name only takes the focus there).
 static void change(UiMenu *m, int row, int dir, uint64_t now) {
     const CfgRow *r = &table(m)->rows[row];
     CfgRowState st;
@@ -252,13 +314,14 @@ static void change(UiMenu *m, int row, int dir, uint64_t now) {
     if (r->kind == CFG_KIND_TOGGLE) {
         ui_menu_set(m, row, same(st.value, "0") ? "1" : "0", now);
     } else if (r->kind == CFG_KIND_SLIDER) {
-        long long v = strtoll(st.value, NULL, 0) + (dir ? dir : 1) * (r->step ? r->step : 1);
+        if (!dir) return;
+        long long v = strtoll(st.value, NULL, 0) + dir * (r->step ? r->step : 1);
         char s[32];
         snprintf(s, sizeof s, "%lld", v < r->lo ? r->lo : v > r->hi ? r->hi : v);
         ui_menu_set(m, row, s, now);
     } else if (r->kind == CFG_KIND_CHOICE || r->kind == CFG_KIND_PRESET) {   // a preset's levels, Custom while it is
-        CfgChoiceItem c[40];
-        int cur, n = choices(m, row, c, 40, &cur);
+        CfgChoiceItem c[UI_MAX_OPTIONS];
+        int cur, n = choices(m, row, c, UI_MAX_OPTIONS, &cur);
         if (n <= 0) return;
         int next = cur < 0 ? 0 : ((cur + (dir ? dir : 1)) % n + n) % n;
         ui_menu_set(m, row, c[next].value, now);
@@ -274,6 +337,47 @@ static void slide(UiMenu *m, int row, int thousandths, uint64_t now) {
     char s[32];
     snprintf(s, sizeof s, "%lld", v < r->lo ? r->lo : v > r->hi ? r->hi : v);
     ui_menu_set(m, row, s, now);
+}
+
+// ---- the open list of a row's values
+static void open_list(UiMenu *m, int item) {
+    int cur;
+    if (!ui_menu_options(m, item, NULL, 0, &cur)) return;
+    m->list_open = 1, m->option = cur < 0 ? 0 : cur, m->option_top = 0, m->follow = 1;
+}
+
+static void take_option(UiMenu *m, int item, int k, uint64_t now) {
+    UiItem it = m->items[item];
+    m->list_open = 0;
+    if (it.kind == UI_IT_HD) {
+        ui_hd_choose(it.index, k);
+        return;
+    }
+    CfgChoiceItem c[UI_MAX_OPTIONS];
+    int cur, n = choices(m, it.index, c, UI_MAX_OPTIONS, &cur);
+    if (k >= 0 && k < n) ui_menu_set(m, it.index, c[k].value, now);
+}
+
+static void list_act(UiMenu *m, UiAct a, uint64_t now) {
+    int item = top(m)->focus, cur, n = ui_menu_options(m, item, NULL, 0, &cur);
+    int by = a.kind == UI_ACT_UP ? -1 : a.kind == UI_ACT_DOWN ? 1 : a.kind == UI_ACT_SCROLL ? -a.arg : 0;
+    if (by) {
+        m->option = m->option + by < 0 ? 0 : m->option + by >= n ? n - 1 : m->option + by;
+        return;
+    }
+    switch (a.kind) {
+    case UI_ACT_OPTION_POINT: if (a.arg >= 0 && a.arg < n) m->option = a.arg; break;
+    case UI_ACT_OPTION: take_option(m, item, a.arg, now); break;
+    case UI_ACT_ACCEPT: take_option(m, item, m->option, now); break;
+    case UI_ACT_BACK: m->list_open = 0; break;
+    default: break;
+    }
+}
+
+static void fold(UiMenu *m, int head, int dir) {   // dir -1 closes the section, 1 opens it, 0 the other way
+    uint8_t *c = &m->closed[ui_menu_head_id(m->items[head])];
+    *c = (uint8_t)(dir ? dir < 0 : !*c);
+    m->follow = 1;
 }
 
 // ---- navigation
@@ -320,6 +424,7 @@ static void answer(UiMenu *m, int a, uint64_t now) {
         char text[160], num[16];
         snprintf(num, sizeof num, "%d", n);
         note(m, now, ui_strf(text, sizeof text, "ui.note.restored", "n", num, NULL));
+        if (n) say_unsaved(m, now);
     } else if (d == UI_DLG_RESTART) {
         if (a == 0) m->want_restart = 1;
         else m->restart_later = 1;
@@ -342,7 +447,9 @@ static void accept(UiMenu *m, int item, int dir, uint64_t now) {
             if (!ok) note(m, now, ui_str("ui.order.changed"));
             input_seats(&m->seats);
         }
-    } else if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
+    } else if (ui_menu_is_head(it)) fold(m, item, 0);
+    else if (!dir && ui_menu_options(m, item, NULL, 0, &(int){0})) open_list(m, item);
+    else if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
     else if (it.kind == UI_IT_KEY) m->dialog = UI_DLG_KEY, m->capture = it.index;
     else if (it.kind == UI_IT_BUTTON) m->dialog = UI_DLG_BUTTON, m->capture = it.index;
     else if (it.kind == UI_IT_AMIIBO) ui_pages_amiibo_hold(m, it.index, now);
@@ -352,7 +459,9 @@ static void accept(UiMenu *m, int item, int dir, uint64_t now) {
 static void to_default(UiMenu *m, int item, uint64_t now) {
     UiItem it = m->items[item];
     if (it.kind == UI_IT_ROW && (table(m)->rows[it.index].option >= 0 || table(m)->rows[it.index].preset)) {
-        m->changes += (uint32_t)cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
+        int n = cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
+        m->changes += (uint32_t)n;
+        if (n) say_unsaved(m, now);
     } else if (it.kind == UI_IT_KEY) {
         ui_pages_key_set(m, it.index, -1, now);
     } else if (it.kind == UI_IT_BUTTON) {
@@ -385,6 +494,11 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
         dialog_act(m, a, now);
         return;
     }
+    if (m->list_open && a.kind != UI_ACT_CLOSE) {
+        list_act(m, a, now);
+        return;
+    }
+    m->list_open = 0;
     UiLevel *l = top(m);
     int f = l->focus;
     if (m->moving) {
@@ -404,11 +518,10 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
     switch (a.kind) {
     case UI_ACT_UP: move(m, -1, 1); break;
     case UI_ACT_DOWN: move(m, 1, 1); break;
-    case UI_ACT_PAGE_UP: move(m, -1, 8); break;
-    case UI_ACT_PAGE_DOWN: move(m, 1, 8); break;
     case UI_ACT_LEFT:
     case UI_ACT_RIGHT:
-        if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_ROW)
+        if (ui_menu_focusable(m, f) && ui_menu_is_head(m->items[f])) fold(m, f, a.kind == UI_ACT_LEFT ? -1 : 1);
+        else if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_ROW)
             change(m, m->items[f].index, a.kind == UI_ACT_LEFT ? -1 : 1, now);
         else if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_HD && m->items[f].index != UI_HD_TEST)
             ui_hd_change(m, m->items[f].index, a.kind == UI_ACT_LEFT ? -1 : 1, now);
@@ -421,15 +534,18 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
     case UI_ACT_TAB: go_tab(m, a.arg); break;
     case UI_ACT_DEFAULT: if (ui_menu_focusable(m, f)) to_default(m, f, now); break;
     case UI_ACT_RESTORE_TAB: m->dialog = UI_DLG_RESTORE, m->answer = 1; break;
-    case UI_ACT_POINT: if (ui_menu_focusable(m, a.arg)) l->focus = a.arg, m->follow = 0; break;
+    case UI_ACT_POINT:   // a section's title leaves the help card as it is
+        if (ui_menu_focusable(m, a.arg) && !ui_menu_is_head(m->items[a.arg])) l->focus = a.arg, m->follow = 0; break;
     case UI_ACT_CLICK:
         if (!ui_menu_focusable(m, a.arg)) break;
         l->focus = a.arg, m->follow = 0;
         accept(m, a.arg, a.arg2, now);
         break;
     case UI_ACT_SLIDE:
-        if (ui_menu_focusable(m, a.arg) && m->items[a.arg].kind == UI_IT_ROW)
-            l->focus = a.arg, slide(m, m->items[a.arg].index, a.arg2, now);
+        if (!ui_menu_focusable(m, a.arg)) break;
+        l->focus = a.arg, m->follow = 0;
+        if (m->items[a.arg].kind == UI_IT_ROW) slide(m, m->items[a.arg].index, a.arg2, now);
+        else if (m->items[a.arg].kind == UI_IT_HD) ui_hd_slide(m->items[a.arg].index, (float)a.arg2 / 1000.0f);
         break;
     case UI_ACT_SCROLL: l->scroll -= (float)a.arg * 92.0f, m->follow = 0; break;
     default: break;

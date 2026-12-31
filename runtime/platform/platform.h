@@ -270,6 +270,17 @@ static inline PlatAudioQueue plat_audio_queue(int rate) {
 int plat_audio_lost(PlatAudio *a);
 void plat_audio_close(PlatAudio *a);
 
+// ---- the audio output of a DualSense on a cable, whose volume also scales its HD rumble (Windows). One thread.
+// doc: docs/dev/reference/input.md#a-wired-dualsenses-volume
+typedef enum {
+    PLAT_HAPTICS_NONE,      // the system shows no such output (now)
+    PLAT_HAPTICS_HELD,      // at 100 % and unmuted until the release; said: "from 0%"
+    PLAT_HAPTICS_DEFAULT,   // it is the system's default output: the player listens to it, so it is left alone
+} PlatHaptics;
+PlatHaptics plat_haptics_hold(char *said, size_t cap);
+int plat_haptics_held(void);        // how many outputs are held and still there; one that is gone is dropped
+void plat_haptics_release(void);    // the player's volume and mute again, unless they changed it meanwhile
+
 // ---- shared libraries (the Vulkan loader, the X11 client library): NULL when the system has none
 int plat_path_absolute(const char *path);
 #ifdef _WIN32

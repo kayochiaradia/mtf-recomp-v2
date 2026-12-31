@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui_frame.h"
 #include "ui_strings.h"
 #include "ui_text.h"
 #include "ui_theme.h"
@@ -45,16 +46,9 @@ enum { START, END, CENTRE };
 enum { SOFT_OUTLINE, RING_OUTLINE };
 
 // ---- the scale
-static int menu_size(const UiList *l) {
-    float fit = fminf((float)l->w / UI_VW, (float)l->h / UI_VH), z = fit > 0 ? l->scale / fit : 1.0f;
-    return z < 0.92f ? 0 : z > 1.12f ? 2 : 1;
-}
+float ui_perf_point(const UiList *l) { return (float)l->h / 720.0f * UNIT[ui_frame_size(l)] / l->scale; }
 
-float ui_perf_point(const UiList *l) { return (float)l->h / 720.0f * UNIT[menu_size(l)] / l->scale; }
-
-float ui_perf_margin(const UiList *l) {
-    return roundf((float)l->h * (menu_size(l) == 2 ? 0.05f : 0.025f)) / l->scale;
-}
+float ui_perf_margin(const UiList *l) { return ui_frame_margin(l); }
 
 // Longshot's room over the head: the number's glyph tops and outline may pass the column's top by that much.
 float ui_perf_room(const UiList *l) {
@@ -63,7 +57,7 @@ float ui_perf_room(const UiList *l) {
 }
 
 // ---- outlined texts with even digits
-static UiStyle bold(float size, uint32_t rgba) { return (UiStyle){size, UI_BOLD, 0, 0, rgba}; }
+static UiStyle bold(float size, uint32_t rgba) { return (UiStyle){size, UI_BOLD, 0, 0, rgba, UI_FONT_STANDARD}; }
 
 // The widest digit's advance at a size: each digit is drawn centred in a cell that wide (the number never shifts).
 static float digit_cell(const UiList *l, float size) {
@@ -121,7 +115,7 @@ void ui_perf_texts_record(UiPerfText *out, int cap, int *n) {
 // by the text's. Returns its width.
 static float say(UiList *l, float o, float x, float top, const char *t, float size, uint32_t rgba, int ring, int align) {
     UiStyle st = bold(size, rgba);
-    float w = pieces(l, 0, 0, t, &st, 0), y = top + ui_font_ascent(size);
+    float w = pieces(l, 0, 0, t, &st, 0), y = top + ui_font_ascent(UI_FONT_STANDARD, size);
     x = align == END ? x - w : align == CENTRE ? x - w * 0.5f : x;
     if (g_rec && *g_rec_n < g_rec_cap) {
         UiPerfText *r = &g_rec[(*g_rec_n)++];
@@ -239,6 +233,18 @@ static int base_line(char *out, size_t cap, const UiPerfStats *s) {
     return 1;
 }
 
+// In a match with another PC: the ping, and how many of the last 64 steps waited for the other's buttons.
+// doc: docs/dev/reference/perf-monitor.md#in-a-room
+#define STEPS_KEPT 64
+static int room_line(char *out, size_t cap, const UiPerfStats *s) {
+    if (!s->room) return 0;
+    char ping[24] = "-", waits[24];
+    if (s->ping_ms >= 0) snprintf(ping, sizeof ping, "%d ms", s->ping_ms);
+    snprintf(waits, sizeof waits, "%d/%d", s->stalled, STEPS_KEPT);
+    ui_strf(out, cap, "ui.perf.room", "ping", ping, "waits", waits, NULL);
+    return 1;
+}
+
 static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
     Plan p = {0};
     UiRect sc = ui_screen(l);   // the whole window, past the 16:9 area on a wider or taller one
@@ -248,7 +254,9 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     p.gw = (p.level >= UI_PERF_BREAKDOWN ? GRAPH_W_WIDE : GRAPH_W) * p.s;
     char base[64];
     int has_base = base_line(base, sizeof base, s);
-    float head = (32 + (has_base ? ROW : 0) + (p.level >= UI_PERF_FRAMETIME && s->have_ms ? ROW : 0)) * p.s;
+    char room_text[96];
+    int has_room = room_line(room_text, sizeof room_text, s);
+    float head = (32 + (has_base ? ROW : 0) + (has_room ? ROW : 0) + (p.level >= UI_PERF_FRAMETIME && s->have_ms ? ROW : 0)) * p.s;
     float body = p.level >= UI_PERF_GRAPH ? 62 * p.s : 0;
     if (p.level >= UI_PERF_BREAKDOWN) {
         p.counts_apart = counts_apart(l, &p, s);
@@ -281,6 +289,7 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     float digits = strlen(n) > 3 ? (float)strlen(n) : 3.0f;
     float raw = digits * 0.56f * BIG * p.s * 1.15f + 4 * p.s + 3 * 0.56f * SMALL * p.s * 1.4f + 4 * p.s;
     if (has_base) raw = fmaxf(raw, text_width(l, base, SMALL * p.s));
+    if (has_room) raw = fmaxf(raw, text_width(l, room_text, SMALL * p.s));
     if (p.level >= UI_PERF_GRAPH && p.gw + 36 * p.s > raw) raw = p.gw + 36 * p.s;
     if (p.level >= UI_PERF_FRAMETIME && 150 * p.s > raw) raw = 150 * p.s;
     // Longshot's 150 points fit its own font's frame-time line; ours draws Latin 10 % larger since the letters took the
@@ -300,10 +309,7 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     p.w = ceilf(raw / (16 * p.s)) * 16 * p.s;
     float m = ui_perf_margin(l);
     p.x = p.left ? sc.x + m : sc.x + sc.w - m - p.w, p.r = p.x + p.w;
-    if (over_menu) {   // Longshot's banner, in pixels, then 10 points
-        float unit = (float)l->h / 720.0f * UNIT[menu_size(l)], banner = roundf(fmaxf(52 * unit, m * l->scale + 36 * unit));
-        p.top = sc.y + banner / l->scale + 10 * p.s;
-    }
+    if (over_menu) p.top = sc.y + ui_frame_banner(l) + 10 * p.s;   // 10 points under the menu's banner
     else if (UI_PERF_BOTTOM(corner)) p.top = sc.y + sc.h - m - (p.head + p.graph + p.body);
     else p.top = sc.y + m;
     return p;
@@ -325,6 +331,12 @@ static void head(UiList *l, const Plan *p, const UiPerfStats *s) {
     char base[64];
     if (base_line(base, sizeof base, s)) {
         say(l, p->o, p->left ? p->x : p->r, y, base, small, UI_C_PERF_SOFT, SOFT_OUTLINE, p->left ? START : END);
+        y += ROW * p->s;
+    }
+    char room_text[96];
+    if (room_line(room_text, sizeof room_text, s)) {
+        say(l, p->o, p->left ? p->x : p->r, y, room_text, small, s->stalled ? GRADE[1] : UI_C_PERF_SOFT, SOFT_OUTLINE,
+            p->left ? START : END);
         y += ROW * p->s;
     }
     if (p->level < UI_PERF_FRAMETIME || !s->have_ms) return;

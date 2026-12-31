@@ -93,11 +93,9 @@ const char *ui_upscale_native_name(UiMenu *m) {
     return e >= 0 ? NATIVE[e] : ui_str("setting.upscale-quality.choice.native");
 }
 
-int ui_upscale_value_text(UiMenu *m, int row, const char *label, char *out, size_t cap) {
+int ui_upscale_value_text(UiMenu *m, int row, const char *value, const char *label, char *out, size_t cap) {
     if (!strcmp(row_id(m, row), "upscaler")) {
-        CfgRowState st;
-        cfg_menu_row_state(m->store, row, &st);
-        if (strcmp(st.value, "auto")) return 0;
+        if (strcmp(value, "auto")) return 0;
         int e = engine_of("auto");
         if (e < 0) return 0;
         snprintf(out, cap, "%s (%s)", label, NAME[e]);
@@ -106,12 +104,10 @@ int ui_upscale_value_text(UiMenu *m, int row, const char *label, char *out, size
     if (strcmp(row_id(m, row), "upscale-quality")) return 0;
     int e = shown_engine(m);
     if (e < 0) return 0;
-    CfgRowState st;
-    cfg_menu_row_state(m->store, row, &st);
-    if (!strcmp(st.value, "native")) label = NATIVE[e];
+    if (!strcmp(value, "native")) label = e == GFX_UPSCALER_DLSS ? NATIVE[e] : "Native AA";   // Method names the maker
     uint32_t ow, oh, w, h;
     ui_upscale_output(m, &ow, &oh);
-    ui_upscale_render_size(ENGINE[e], st.value, ow, oh, &w, &h);
+    ui_upscale_render_size(ENGINE[e], value, ow, oh, &w, &h);
     if (!w || !h) return 0;
     char ws[16], hs[16];
     snprintf(ws, sizeof ws, "%u", w), snprintf(hs, sizeof hs, "%u", h);

@@ -9,7 +9,8 @@ layout(push_constant) uniform Push {
     float detail, colour, guard;
     int flipDepth;
     int look;            // vk-neural-check: 0 the picture, 1 the model's input, 2 its answer alone, 3 the motion it gets,
-                         // 4 what it changes, from grey, 5 its input and its answer in turns of 32 lines
+                         // 4 what it changes, from grey, 5 its input and its answer in turns of 32 lines,
+                         // 6 the picture without and with the edit in turns of 32 lines
 };
 
 // The model reads a perceptual picture from 0 to 1: the light folded by its brightest channel, then its square root.
@@ -109,6 +110,7 @@ void main() {
         imageStore(pictureOut, p, vec4(clamp(0.2 + (c - a) * 2.0, 0.0, 1.0), 1.0));
         return;
     }
+    if (look == 6 && (p.y & 32) == 0) c = a;
     // Only the edit goes back, unfolded by the full picture's own brightness: its fine detail and highlights stay.
     imageStore(pictureOut, p, vec4(max(h + (c - a) * (1.0 + max(h.r, max(h.g, h.b))), vec3(0.0)), 1.0));
 }

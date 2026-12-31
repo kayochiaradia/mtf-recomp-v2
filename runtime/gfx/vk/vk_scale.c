@@ -154,6 +154,13 @@ VkImageView vk_scale_sample(const VkTexView *v) {
     return t->alias[i].view;
 }
 
+int vk_scale_source(const VkTexView *v, VkImage *image, VkExtent2D *size) {
+    const Target *t = scale.active ? lookup(v) : NULL;
+    if (!t) return 0;
+    *image = t->image.img, *size = scale.render;
+    return 1;
+}
+
 static int on_scene(const VkRec *r) {
     return scale.active && r->depth && r->depth->image == scale.targets[DEPTH].original;
 }

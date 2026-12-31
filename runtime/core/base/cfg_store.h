@@ -57,6 +57,7 @@ int cfg_store_valid(const CfgStore *s, int i, const char *value, char *why, size
 // The player sets option i (a player setting) to value, already valid: saved (in the file, unless it is the default),
 // and for a row that applies live, the run's value too, with its appliers called. Returns 1 when anything changed.
 int cfg_store_choose(CfgStore *s, int i, const char *value);
+int cfg_store_unsaved(CfgStore *s);   // 1 when the last change could not be written: it holds for this run only
 
 int cfg_store_watch(CfgStore *s, const char *key, CfgApplier fn, void *ctx);
 int cfg_store_watchers(CfgStore *s, int i);   // how many appliers option i has

@@ -21,6 +21,8 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_scene_gpu.c` | Prepare GPU inputs and evaluate a view before post-processing. |
 | `vk_screen.c` | Construct single-colour graphics pipelines for the overlay and filtered copies. |
 | `vk_blit.c` | Convert a 2D colour rectangle through its views on GPUs without a packed R11G11B10F blit destination. |
+| `vk_feedback.c` | Copy a colour target for a draw that samples it (`docs/dev/reference/vk-backend.md#a-draw-that-reads-its-own-target`). |
+| `vk_stencil_clear.c` | Clear the stencil bits of a mask and keep the others. |
 | `vk_temporal.c/.h` | Record the replay thread's per-draw temporal census in the run log folder. |
 | `vk_light.c/.h` | The light replay of steps without a picture: the rule applied to the replay's draws, clears and dispatches, and the run's counts (`docs/dev/reference/frame-pipeline.md#light-replay`). |
 | `vk_light_census.c/.h` | The light replay's census, a diagnostic (`MTF_DIAG_LIGHT_LOG`): a row a step of its commands, what was left out and kept, the programs and textures named once (`docs/dev/reference/frame-pipeline.md#diagnostics-of-steps-without-a-picture`). |

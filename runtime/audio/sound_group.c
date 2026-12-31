@@ -6,6 +6,7 @@
 
 #include "base/cfg.h"
 #include "base/cfg_hooks.h"
+#include "sound_start.h"
 
 typedef struct { uint16_t first; uint8_t group; } SoundRun;
 #include "sound_groups_table.h"
@@ -59,8 +60,15 @@ SoundGroup sound_group_of(uint32_t id) {
     return (SoundGroup)RUNS[lo].group;
 }
 
-uint32_t sound_group_gain_bits(uint32_t volume, uint32_t id) {
+SoundHits sound_group_hits(uint32_t player) {
+    return player == PLAYER_HITS ? SOUND_HIT : player == PLAYER_FEVER ? SOUND_FEVER_HIT : SOUND_NO_HIT;
+}
+
+uint32_t sound_group_count(void) { return SOUND_COUNT; }
+
+uint32_t sound_group_gain_bits(uint32_t volume, uint32_t id, uint64_t object, uint32_t serial) {
     float gain, v;
+    sound_start_seen(object, id, serial);
     __atomic_load(&g_gain[sound_group_of(id)], &gain, __ATOMIC_RELAXED);
     if (gain == 1) return volume;
     memcpy(&v, &volume, 4);

@@ -3,6 +3,7 @@
 // own ("/dir/file"), already normalized by the caller (save_path_ok). Each call returns an fs result (0 = success).
 // doc: docs/dev/reference/saves.md
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #include "fs_results.h"
@@ -22,6 +23,12 @@ typedef struct SaveFile SaveFile;
 uint32_t save_open(const char *dir, SaveFs **out);
 // Keeps copies of this save in folder dir from now on: of the commit it opened with, and of this run's last one.
 void save_keep_backups(SaveFs *s, const char *dir);
+// The game does not take a save it read: the last commit of the save open now is copied aside before the game writes
+// over it, in the folder of its copies, or in <dir>.unreadable without one. where: the copy. 1: it is kept.
+int save_keep_unreadable(char *where, size_t cap);
+// The host refused a write of a save (a full disk, a folder that cannot be written): the call answers
+// UsableSpaceNotEnough and the game goes on. tell is called at the first one, and again after a commit went well.
+void save_watch_failure(void (*tell)(const char *dir));
 void save_close(SaveFs *s);   // the working copy's changes since the last commit are dropped, as on the console
 uint32_t save_commit(SaveFs *s);
 // Commits under way, of every save: closing the window waits for them (docs/dev/reference/window.md#closing).

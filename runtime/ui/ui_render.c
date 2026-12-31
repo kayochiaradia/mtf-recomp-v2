@@ -33,22 +33,34 @@ static void backdrop(uint8_t *rgb, uint32_t w, uint32_t h) {
     }
 }
 
-static UiStyle style(float size, UiWeight w, uint32_t rgba) { return (UiStyle){size, w, 0, 0, rgba}; }
+static UiStyle style(float size, UiWeight w, uint32_t rgba) { return (UiStyle){size, w, 0, 0, rgba, UI_FONT_STANDARD}; }
+
+// The menu's shapes: a card with its shadow, a row, a focused one with its outline, a list with two square corners.
+static void golden_card(UiList *l) {
+    UiRect card = {880, 410, 220, 150};
+    ui_shadow(l, card, UI_R_CARD, 6, 24, UI_C_SHADOW);
+    ui_round_rect(l, card, UI_R_CARD, UI_C_CARD);
+    ui_round_rect(l, (UiRect){892, 424, 196, 40}, UI_R_ROW, UI_C_SUNKEN);
+    ui_round_rect(l, (UiRect){892, 470, 196, 40}, UI_R_ROW, UI_C_HOVER);
+    ui_round_border(l, (UiRect){892, 470, 196, 40}, UI_R_ROW, 2, UI_C_FOCUS);
+    ui_round_rect4(l, (UiRect){892, 516, 196, 32}, (const float[4]){0, 0, UI_R_ROW, UI_R_ROW}, UI_C_RAISED);
+}
 
 // Every kind of thing the menu draws, at fixed places: shapes, gradients, the logo, clipped text in Latin, Cyrillic,
 // Han and Hangul with each weight, button icons of two families and a key cap.
 static void golden_scene(UiList *l) {
-    ui_rect(l, (UiRect){0, 0, UI_VW, UI_VH}, UI_C_SHADE2);
-    ui_rect_hgrad(l, (UiRect){80, 80, 760, 120}, UI_C_FLAME1, UI_C_FLAME2);
-    ui_rect_vgrad(l, (UiRect){880, 80, 200, 300}, UI_C_BALL, UI_RGBA(30, 60, 120, 255));
-    ui_round_rect(l, (UiRect){1140, 80, 300, 120}, 18, UI_C_KEY_BG);
-    ui_circle(l, 1580, 140, 60, UI_C_AMBER);
-    ui_glow(l, (UiRect){1180, 260, 220, 90}, 30, UI_C_BALL_GLOW);
-    ui_rect(l, (UiRect){1180, 260, 220, 90}, UI_C_DIALOG);
+    ui_rect(l, (UiRect){0, 0, UI_VW, UI_VH}, UI_C_BACKDROP);
+    ui_rect_hgrad(l, (UiRect){80, 80, 760, 120}, UI_C_DANGER, UI_C_ACCENT);
+    ui_rect_vgrad(l, (UiRect){880, 80, 200, 300}, UI_C_GOOD, UI_RGBA(30, 60, 120, 255));
+    ui_round_rect(l, (UiRect){1140, 80, 300, 120}, 18, UI_C_SAND);
+    ui_circle(l, 1580, 140, 60, UI_C_WARN);
+    ui_glow(l, (UiRect){1180, 260, 220, 90}, 30, UI_C_GOOD);
+    ui_rect(l, (UiRect){1180, 260, 220, 90}, UI_C_CARD);
     const float tri[6] = {1520, 380, 1700, 260, 1760, 400};
-    ui_convex(l, tri, 3, UI_C_FLAME_GLOW, 1.5f);
+    ui_convex(l, tri, 3, UI_C_WARN, 1.5f);
     ui_logo(l, (UiRect){80, 240, 128, 128});
     ui_logo(l, (UiRect){230, 270, 46, 46});
+    golden_card(l);
     static const struct { UiWeight w; float size; const char *s; } LINES[] = {
         {UI_EXTRABOLD, 56, "Settings · Configurações"},
         {UI_BOLD, 40, "Vibração · Größe · Ñandú · Œuvre"},
@@ -57,21 +69,32 @@ static void golden_scene(UiList *l) {
     };
     float y = 470;
     for (unsigned i = 0; i < sizeof LINES / sizeof LINES[0]; i++, y += 84) {
-        UiStyle st = style(LINES[i].size, LINES[i].w, UI_C_TEXT);
+        UiStyle st = style(LINES[i].size, LINES[i].w, UI_C_INK);
         ui_text(l, 80, y, LINES[i].s, &st);
     }
-    UiStyle up = {22, UI_BOLD, 3, 1, UI_C_DIM};
+    UiStyle up = {22, UI_BOLD, 3, 1, UI_C_MUTED, UI_FONT_STANDARD};
     ui_text(l, 80, y, "upper case · letter spacing", &up);
+    static const struct { UiWeight w; UiFont font; float size; const char *s; } MENU[] = {   // the menu's own faces
+        {UI_REGULAR, UI_FONT_MENU, 32, "Suavização de bordas · 60 Hz · µ"},
+        {UI_BOLD, UI_FONT_MENU, 32, "Suavização de bordas · 60 Hz"},
+        {UI_REGULAR, UI_FONT_DISPLAY, 40, "MTF Recomp"},
+    };
+    for (unsigned i = 0; i < sizeof MENU / sizeof MENU[0]; i++) {
+        UiStyle st = {MENU[i].size, MENU[i].w, 0, 0, UI_C_INK, MENU[i].font};
+        ui_text(l, 1140, 870 + 56 * (float)i, MENU[i].s, &st);
+    }
+    UiStyle cut = {32, UI_REGULAR, 0, 0, UI_C_INK, UI_FONT_MENU};
+    ui_text_fit(l, 1140, 1040, 300, "Shortened with an ellipsis", &cut, UI_LEFT);
     ui_clip(l, (UiRect){80, y + 30, 400, 60});
-    UiStyle big = style(64, UI_BOLD, UI_C_AMBER);
+    UiStyle big = style(64, UI_BOLD, UI_C_WARN);
     ui_text(l, 80, y + 100, "Clipped text", &big);
     ui_clip_none(l);
     float x = 1140;
-    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 520, cp, "nintendo", 0, NULL, 48, UI_C_KEY_BG) + 16;
+    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 520, cp, "nintendo", 0, NULL, 48, UI_C_SAND) + 16;
     x = 1140;
-    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 600, cp, "xbox", 0, NULL, 48, UI_C_KEY_BG) + 16;
-    ui_icon(l, 1160, 680, 0, NULL, 0, "ENTER", 48, UI_C_KEY_BG);
-    UiStyle para = style(24, UI_REGULAR, UI_C_PARA);
+    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 600, cp, "xbox", 0, NULL, 48, UI_C_SAND) + 16;
+    ui_icon(l, 1160, 680, 0, NULL, 0, "ENTER", 48, UI_C_SAND);
+    UiStyle para = style(24, UI_REGULAR, UI_C_INK);
     ui_text_wrap(l, 1140, 740, 640, 34, 0,
                  "A paragraph wraps at spaces into this column, and anywhere between 漢字の文字 like these.", &para, 1);
 }
@@ -137,7 +160,7 @@ static void shot(Out *o, UiMenu *m, const char *name, const UiPerfStats *perf) {
             snprintf(s->name, sizeof s->name, "%s", sample[i]);
         }
     }
-    UiViewOptions vo = {1, "keyboard", 0};
+    UiViewOptions vo = {.family = "keyboard", .pointer = !strcmp(name, "menu-pointer"), .mx = 300, .my = 188};
     for (int pass = 0; pass < 2; pass++) {   // twice: the first frame's scroll settles on the focus
         ui_list_begin(&o->list, w, h, 1.0f);
         ui_list_textures(&o->list, ui_atlas(), ui_image_sheet());
@@ -241,7 +264,7 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
             static UiPerfStats perf;
             int row = cfg_menu_row(m.store, "perf-monitor");
             ui_menu_set(&m, row, "dev", 0);
-            for (int i = 0; i < 2; i++) ui_menu_act(&m, (UiAct){UI_ACT_DOWN, 0, 0}, 0);   // past language and size
+            for (int i = 0; i < 3; i++) ui_menu_act(&m, (UiAct){UI_ACT_DOWN, 0, 0}, 0);   // past the size and the title
             ui_perf_fixed_stats(&perf, UI_PERF_FRAMETIME);   // over the menu: the head, the frame time at most
             shot(&o, &m, "perf-over-menu", &perf);
             ui_menu_set(&m, row, "off", 0);   // the later pictures as without it
@@ -257,6 +280,12 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
         snprintf(name, sizeof name, "menu-%s", LINKED[i][1]);
         shot(&o, &m, name, NULL);
     }
+    ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
+    shot(&o, &m, "menu-pointer", NULL);               // with the mouse: no hint bar, the row under it outlined
+    ui_menu_act(&m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 0);
+    if (!m.list_open) ui_menu_act(&m, (UiAct){UI_ACT_DOWN, 0, 0}, 0), ui_menu_act(&m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 0);
+    shot(&o, &m, "menu-list", NULL);
+    ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);   // closes the list: a question does not open over it
     ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
     ui_menu_act(&m, (UiAct){UI_ACT_RESTORE_TAB, 0, 0}, 0);
     shot(&o, &m, "menu-dialog-restore", NULL);

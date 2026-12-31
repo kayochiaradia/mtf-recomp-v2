@@ -102,7 +102,7 @@ int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
                 int worth = local == main ? 3 : score;
                 if (worth <= best) continue;
                 *ip = local;
-                *mask = ntohl(net.s_addr);
+                *mask = plat_link_mask(local, ntohl(net.s_addr));
                 best = worth;
             }
         }
@@ -111,16 +111,37 @@ int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
     return best != 0;
 }
 
+// The adapter of this index is a mesh VPN's (plat_socket.h plat_mesh_link).
+static int mesh_adapter(DWORD index) {
+    ULONG size = 0;
+    if (GetAdaptersInfo(NULL, &size) != ERROR_BUFFER_OVERFLOW) return 0;
+    IP_ADAPTER_INFO *list = malloc(size);
+    if (!list) return 0;
+    int found = 0;
+    if (GetAdaptersInfo(list, &size) == NO_ERROR)
+        for (IP_ADAPTER_INFO *i = list; i && !found; i = i->Next)
+            for (IP_ADDR_STRING *a = &i->IpAddressList; a && i->Index == index && !found; a = a->Next) {
+                IN_ADDR addr, net;
+                found = InetPtonA(AF_INET, a->IpAddress.String, &addr) == 1 &&
+                        InetPtonA(AF_INET, a->IpMask.String, &net) == 1 &&
+                        plat_mesh_link(ntohl(addr.s_addr), ntohl(net.s_addr));
+            }
+    free(list);
+    return found;
+}
+
 // The only addresses a game socket may reach: loopback, broadcast, and what the routing table says is on a link of this
-// PC (a direct route that is not the default one). Everything else is "network unreachable", as on a console with no
+// PC (a direct route that is not the default one), or a mesh VPN's address behind that VPN's own route (Tailscale names
+// a next hop in its route, so Windows does not call it direct). Everything else is "network unreachable", as on a console with no
 // internet; no packet of the game reaches a host beyond the LAN.
 static int on_link(const struct sockaddr_in *a) {
     uint32_t ip = ntohl(a->sin_addr.s_addr);
     if ((ip >> 24) == 127 || ip == UINT32_MAX) return 1;
     if (!ip || (ip >> 28) >= 14) return 0;
     MIB_IPFORWARDROW route;
-    return GetBestRoute(a->sin_addr.s_addr, 0, &route) == NO_ERROR && route.dwForwardType == MIB_IPROUTE_TYPE_DIRECT &&
-           route.dwForwardMask != 0;
+    if (GetBestRoute(a->sin_addr.s_addr, 0, &route) != NO_ERROR || !route.dwForwardMask) return 0;
+    return route.dwForwardType == MIB_IPROUTE_TYPE_DIRECT ||
+           (plat_mesh_address(ip) && mesh_adapter(route.dwForwardIfIndex));
 }
 
 // on_link for a datagram: the system is asked once a second for each address, not at every packet.
@@ -198,11 +219,13 @@ int plat_socket_send(PlatSocket s, const void *data, int n, unsigned flags, cons
     if (!on_link_kept(&v)) return -101;
     return checked(sendto(NATIVE(s), data, n, f, (struct sockaddr *)&v, sizeof v));
 }
+// A datagram larger than the buffer: the console (BSD) gives the part that fits, Windows that part and an error.
+static int received(int got, int n) { return got < 0 && LAST_ERROR() == WSAEMSGSIZE ? n : checked(got); }
 int plat_socket_recv(PlatSocket s, void *data, int n, unsigned flags, PlatEndpoint *from) {
-    if (!from) return checked(recv(NATIVE(s), data, n, message_flags(flags)));
+    if (!from) return received(recv(NATIVE(s), data, n, message_flags(flags)), n);
     struct sockaddr_in v = {0};
     SockLen size = sizeof v;
-    int got = checked(recvfrom(NATIVE(s), data, n, message_flags(flags), (struct sockaddr *)&v, &size));
+    int got = received(recvfrom(NATIVE(s), data, n, message_flags(flags), (struct sockaddr *)&v, &size), n);
     if (got >= 0) endpoint(from, &v);
     return got;
 }

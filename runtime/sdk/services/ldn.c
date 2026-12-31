@@ -5,6 +5,8 @@
 #include "base/log.h"
 #include "memory/mem.h"
 #include "lan.h"
+#include "ldn_build.h"
+#include "ldn_key.h"
 #include "services.h"
 
 #define LDN(d) R_MODULE(203, d)
@@ -41,14 +43,16 @@ typedef struct {
     uint8_t reserved[10];
 } Config;
 
-// One bounded datagram. Queries and acknowledgements carry only the header, joins carry one node.
+// One bounded datagram. Queries and acknowledgements carry only the header, joins carry one node and the passphrase's
+// digest (a build from before the digest sends the node alone).
 typedef struct {
     uint32_t magic, kind;
     uint64_t token;
     uint8_t session[16];
-    union { Room room; Node node; };
+    union { Room room; struct { Node node; uint8_t key[LDN_KEY]; }; };
 } Packet;
-enum { HEADER = offsetof(Packet, room) };
+enum { HEADER = offsetof(Packet, room), JOIN_SIZE = sizeof(Node) + LDN_KEY };
+_Static_assert(sizeof((Node *)0)->reserved == LDN_BUILD_TAG && sizeof((Room *)0)->tail >= LDN_BUILD_TAG, "the build's tag");
 
 typedef struct {
     PlatMutex lock;
@@ -62,9 +66,11 @@ typedef struct {
     PlatEndpoint endpoints[8];
     uint64_t tokens[8], seen[8], next;
     Room room;
-    uint8_t filter[8][6], filters, policy;
+    uint8_t filter[8][6], filters, policy, security[LDN_SECURITY];   // security: the room's, of the host
     uint64_t changes[8];
     uint32_t protocol;
+    int found_count, told;                 // the rooms of the last search with their hosts' builds; told: the player
+    struct { uint8_t session[16]; char build[LDN_BUILD_TEXT]; } found[MAX_ROOMS];   // was, once in a room
 } Local;
 
 static PlatEndpoint endpoint(uint32_t ip, unsigned port) {
@@ -88,10 +94,14 @@ static void send_packet(PlatSocket fd, const PlatEndpoint *to, int kind, uint64_
     Packet p = {.magic = MAGIC, .kind = kind, .token = token};
     if (session) memcpy(p.session, session, 16);
     if (length) memcpy(&p.room, data, length);
+    if (kind == JOIN) ldn_build_stamp(p.node.reserved);
+    if (kind == OFFER || kind == ROSTER) ldn_build_stamp(p.room.tail);
     plat_socket_send(fd, &p, HEADER + length, 0, to);
 }
 
-static int receive(PlatSocket fd, const Lan *lan, Packet *p, PlatEndpoint *from) {
+// build: the sender's, of the packets that carry it ("" for the others).
+static int receive(PlatSocket fd, const Lan *lan, Packet *p, PlatEndpoint *from, char build[LDN_BUILD_TEXT]) {
+    build[0] = 0;
     // An extra byte detects a truncated datagram on Linux.
     uint8_t buf[sizeof(Packet) + 1];
     int n = plat_socket_recv(fd, buf, sizeof buf, 0, from);
@@ -100,8 +110,11 @@ static int receive(PlatSocket fd, const Lan *lan, Packet *p, PlatEndpoint *from)
     if (n < HEADER || n > (int)sizeof *p || ip == lan->ip || ((ip ^ lan->ip) & lan->mask)) return 0;
     memcpy(p, buf, n);
     if (p->magic != MAGIC || !p->token) return 0;
-    int size = p->kind == JOIN ? sizeof(Node) : (p->kind == OFFER || p->kind == ROSTER) ? sizeof(Room) : 0;
-    return n == HEADER + size && p->kind >= DISCOVER && p->kind <= REJECT;
+    if (n == HEADER + (int)sizeof(Node) && p->kind == JOIN) memset(p->key, 0, sizeof p->key), n += LDN_KEY;
+    int size = p->kind == JOIN ? JOIN_SIZE : (p->kind == OFFER || p->kind == ROSTER) ? sizeof(Room) : 0;
+    if (n != HEADER + size || p->kind < DISCOVER || p->kind > REJECT) return 0;
+    if (size) ldn_build_take(p->kind == JOIN ? p->node.reserved : p->room.tail, build);
+    return 1;
 }
 
 static int valid_node(const Node *node) {
@@ -174,7 +187,19 @@ static int admitted(Local *l, const Node *n) {
     return !l->policy || (l->policy == 2 && !listed) || (l->policy == 3 && listed);
 }
 
-static void host_receive(Local *l, const Packet *p, const PlatEndpoint *from) {
+// A join the console's radio would hear: from the address it names.
+static int valid_join(const Packet *p, const PlatEndpoint *from) {
+    return p->kind == JOIN && valid_node(&p->node) && p->node.ip == lan_ip(from->ip) &&
+           !memcmp(p->node.mac, (uint8_t[]){2, 1}, 2) && !memcmp(p->node.mac + 2, from->ip, 4);
+}
+
+static int right_key(const Local *l, const Packet *p) {
+    uint8_t key[LDN_KEY];
+    ldn_key(key, l->security, l->room.session, p->token);
+    return !memcmp(key, p->key, sizeof key);
+}
+
+static void host_receive(Local *l, const Packet *p, const PlatEndpoint *from, const char *build) {
     Room *r = &l->room;
     int same = !memcmp(r->session, p->session, 16);
     if (p->kind == DISCOVER) {
@@ -187,7 +212,15 @@ static void host_receive(Local *l, const Packet *p, const PlatEndpoint *from) {
     for (int i = 1; i < 8; i++) {
         if (!r->nodes[i].connected) { if (!slot) slot = i; continue; }
         if (r->nodes[i].ip != lan_ip(from->ip)) continue;
-        if (l->tokens[i] != p->token || memcmp(from, &l->endpoints[i], sizeof *from)) return;
+        if (l->tokens[i] != p->token || memcmp(from, &l->endpoints[i], sizeof *from)) {
+            // The same PC with another token: its game was closed and is back before the old one's six seconds.
+            // doc: docs/dev/reference/network.md#a-guest-that-comes-back
+            if (!valid_join(p, from) || !ldn_build_same(build) || !right_key(l, p)) return;
+            rt_log("ldn: node %d is back with a new join", i);
+            remove_node(l, i, 0);
+            slot = i;
+            break;
+        }
         if (p->kind == LEAVE) remove_node(l, i, 0);
         else if (p->kind == ALIVE || p->kind == JOIN) {
             l->seen[i] = plat_now_ns();
@@ -195,9 +228,10 @@ static void host_receive(Local *l, const Packet *p, const PlatEndpoint *from) {
         }
         return;
     }
-    if (p->kind != JOIN || !valid_node(&p->node) || p->node.ip != lan_ip(from->ip) ||
-        memcmp(p->node.mac, (uint8_t[]){2, 1}, 2) || memcmp(p->node.mac + 2, from->ip, 4)) return;
-    if (!slot || !admitted(l, &p->node)) {
+    if (!valid_join(p, from)) return;
+    int same_build = ldn_build_same(build);
+    if (!same_build && !l->told) ldn_build_tell(build, 1), l->told = 1;
+    if (!slot || !same_build || !right_key(l, p) || !admitted(l, &p->node)) {
         send_packet(l->socket, from, REJECT, p->token, r->session, NULL, 0);
         return;
     }
@@ -247,10 +281,11 @@ static void pump(void *arg) {
         for (int j = 0; j < 32; j++) {
             Packet p;
             PlatEndpoint from;
-            int got = receive(l->socket, &l->lan, &p, &from);
+            char build[LDN_BUILD_TEXT];
+            int got = receive(l->socket, &l->lan, &p, &from, build);
             if (got < 0) break;
             if (!got) continue;
-            if (l->state == HOST) host_receive(l, &p, &from);
+            if (l->state == HOST) host_receive(l, &p, &from, build);
             else station_receive(l, &p, &from);
             if (l->state == STATION) break;
         }
@@ -314,19 +349,24 @@ static int discover(Local *l, const Scan *filter, Room *rooms, int capacity) {
     uint64_t token;
     if (!plat_random(&token, sizeof token) || !open_udp(&l->lan, 0, &fd)) return 0;
     PlatEndpoint dest = endpoint(l->lan.peer, PORT);
-    int count = 0;
+    int count = l->found_count = 0;
     for (int pass = 0; pass < 2 && count < capacity; pass++) {
         send_packet(fd, &dest, DISCOVER, token, filter->flags & 2 ? filter->session : NULL, NULL, 0);
         uint64_t until = plat_now_ns() + 90 * MS;
         while (count < capacity && plat_now_ns() < until && plat_socket_poll(fd, 1, 90) > 0) {
             Packet p;
             PlatEndpoint from;
-            if (receive(fd, &l->lan, &p, &from) != 1 || p.kind != OFFER || p.token != token ||
+            char build[LDN_BUILD_TEXT];
+            if (receive(fd, &l->lan, &p, &from, build) != 1 || p.kind != OFFER || p.token != token ||
                 memcmp(from.port, dest.port, 2) || !valid_room(&p.room, &l->lan, lan_ip(from.ip)) ||
                 !matches(&p.room, filter)) continue;
             int i = 0;
             while (i < count && memcmp(p.room.session, rooms[i].session, 16)) i++;
-            if (i == count) rooms[count++] = p.room;
+            if (i < count) continue;
+            memcpy(l->found[count].session, p.room.session, 16);
+            memcpy(l->found[count].build, build, sizeof build);
+            rooms[count++] = p.room;
+            l->found_count = count;
         }
     }
     plat_socket_close(fd);
@@ -373,6 +413,7 @@ static uint32_t create_room(Local *l, const IpcRequest *q) {
     memcpy(room.data, l->room.data, room.length);
     memcpy(room.intent, config.intent, 16);
     memcpy(&room.security, q->in, 2);
+    memcpy(l->security, q->in, sizeof l->security);
     int entries = 0;
     if (private) {
         uint64_t n = ipc_in_buffer(q, 0).size;
@@ -391,11 +432,19 @@ static uint32_t create_room(Local *l, const IpcRequest *q) {
     }
     if (!open_udp(&l->lan, 1, &l->socket)) return LDN(64);
     l->allowed_count = entries;
+    l->told = 0;
     l->room = room;
     memset(l->changes, 0, sizeof l->changes);
     l->changes[0] = 1;
     state(l, HOST, 0);
     return 0;
+}
+
+// The build of the host whose room this is, NULL when the last search did not find it (the host then checks alone).
+static const char *host_build(const Local *l, const Room *r) {
+    for (int i = 0; i < l->found_count; i++)
+        if (!memcmp(l->found[i].session, r->session, 16)) return l->found[i].build;
+    return NULL;
 }
 
 static uint32_t connect_room(Local *l, const IpcRequest *q) {
@@ -413,17 +462,24 @@ static uint32_t connect_room(Local *l, const IpcRequest *q) {
     } else if (!read_buffer(q, &target, sizeof target)) return R_INVALID_SIZE;
     if (!valid_room(&target, &l->lan, target.nodes[0].ip)) return LDN(96);
     if (version != target.nodes[0].version) return LDN(version < target.nodes[0].version ? 113 : 114);
-    Node node = make_node(l, q->in + user, version);
+    const char *build = host_build(l, &target);
+    if (build && !ldn_build_same(build)) {   // the results of the game's own version check, which it has a text for
+        ldn_build_tell(build, 0);
+        return LDN(ldn_build_later(build) ? 113 : 114);
+    }
+    struct { Node node; uint8_t key[LDN_KEY]; } join = {.node = make_node(l, q->in + user, version)};
     uint64_t token;
     if (!plat_random(&token, 8) || !open_udp(&l->lan, 0, &l->socket)) return LDN(64);
+    ldn_key(join.key, q->in, target.session, token);
     l->room = target;
     l->endpoints[0] = endpoint(target.nodes[0].ip, PORT);
     for (int retry = 0; retry < 8; retry++) {
-        send_packet(l->socket, &l->endpoints[0], JOIN, token, target.session, &node, sizeof node);
+        send_packet(l->socket, &l->endpoints[0], JOIN, token, target.session, &join, sizeof join);
         if (plat_socket_poll(l->socket, 1, 150) <= 0) continue;
         Packet p;
         PlatEndpoint from;
-        if (receive(l->socket, &l->lan, &p, &from) != 1) continue;
+        char sender[LDN_BUILD_TEXT];
+        if (receive(l->socket, &l->lan, &p, &from, sender) != 1) continue;
         int result = member(l, &p, &from, token);
         if (!result) continue;
         if (result < 0) { plat_socket_close(l->socket); return LDN(67); }

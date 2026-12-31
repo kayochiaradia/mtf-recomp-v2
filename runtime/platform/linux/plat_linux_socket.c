@@ -79,7 +79,7 @@ int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
         uint32_t net = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
         if (!net || !local || (preferred && local != preferred) || (found && local != main)) continue;
         *ip = local;
-        *mask = net;
+        *mask = plat_link_mask(local, net);
         found = 1;
         if (preferred || local == main) break;
     }
@@ -88,7 +88,8 @@ int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
 }
 
 // The only addresses a game socket may reach: loopback, broadcast, and the subnets of this PC's own interfaces that
-// are up. Everything else is "network unreachable", as on a console with no internet.
+// are up; a mesh VPN's interface has its whole network as one, unless it is the way to the internet (a carrier's
+// point-to-point link can have such an address too). Everything else is "network unreachable", as on a console with no internet.
 static int on_link(const struct sockaddr_in *a) {
     uint32_t ip = ntohl(a->sin_addr.s_addr);
     if ((ip >> 24) == 127 || ip == UINT32_MAX) return 1;
@@ -98,9 +99,10 @@ static int on_link(const struct sockaddr_in *a) {
     int found = 0;
     for (struct ifaddrs *i = list; i && !found; i = i->ifa_next) {
         if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP)) continue;
-        uint32_t local = ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr;
-        uint32_t mask = ((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr;
-        found = mask && !((a->sin_addr.s_addr ^ local) & mask);
+        uint32_t local = ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
+        uint32_t mask = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
+        if (plat_mesh_link(local, mask) && plat_mesh_address(ip) && local != main_address()) mask = plat_link_mask(local, mask);
+        found = mask && !((ip ^ local) & mask);
     }
     freeifaddrs(list);
     return found;

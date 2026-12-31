@@ -146,6 +146,10 @@ static void vibrate(PadDevice *d, int side, const PadVibration *v) {
     rumble_value(&g->rumble, side, v);
 }
 
+static PadVibLaw vib_law(const PadDevice *d) {
+    if (!pad_gamepad_hd(d)) return PAD_LAW_MOTORS;
+    return pad_gamepad_family(d)->hd_rumble & HD_DUALSENSE ? PAD_LAW_DUALSENSE : PAD_LAW_LINEAR;
+}
 static void set_player(PadDevice *d, int player) { ((Gamepad *)d->state)->player = player; }
 
 PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face) {
@@ -163,6 +167,7 @@ PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face)
     PadVibKind vib = src->hd ? PAD_VIB_HD : g->motors ? PAD_VIB_RUMBLE : PAD_VIB_NONE;
     g->dev = (PadDevice){.name = g->name, .family = g->family->family, .kind = g->family->kind, .sensors = sensors,
                          .vibration = vib, .sample = sample, .vibrate = vib != PAD_VIB_NONE ? vibrate : NULL,
+                         .vib_law = vib_law,
                          .set_player = desc->player_lights && src->lights ? set_player : NULL, .state = g};
     // one Joy-Con has half of the buttons: a swap with the other half's would leave it without some
     g->dev.own_layout = g->family->kind == PAD_KIND_FULL || g->family->kind == PAD_KIND_JOY_PAIR;

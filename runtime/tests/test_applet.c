@@ -225,6 +225,8 @@ static void press(Pad *p, uint64_t b) {
     p->s.buttons = 0;
 }
 
+static void notice_seen(void *ctx) { (void)ctx; }
+
 static int wait_active(void) {
     for (int k = 0; k < 250 && !applet_controller_active(); k++) run_ms(4);
     return applet_controller_active();
@@ -375,25 +377,41 @@ static void t_controller(Cpu *c) {
     answer(c, h, acc, &count, &sel, &res);
     CHECK_EQ(res, 0);
     dom_close(c, h, acc), st_svc(c, 0x16, 1, (uint64_t)ev);
-    // The system and application error viewers share the same foreground and dismissal behavior.
-    for (int i = 0; i < 2; i++) {
+    // The system and application error viewers share the same foreground and dismissal behavior. What this program does
+    // not have is said in words, any other result by its code.
+    static const struct { uint32_t result; const char *title; } SHOWN[] = {
+        {R_MODULE(110, 300), "ui.online.unavailable.title"}, {R_MODULE(203, 66), NULL},
+        {STREAMPLAY_UNAVAILABLE, "ui.gameshare.unavailable.title"}};
+    for (int i = 0; i < 3; i++) {
         uint32_t create[] = {i ? 0x0100000e : 0xe, 0, 1, 0};
         acc = dom(c, h, CREATOR, 3, create, sizeof create, NULL, 0, NOBUF, NOBUF)[8];
         CALL(c, h, acc, 0);
         ev = ((uint32_t *)(uintptr_t)c->tpidrro)[3];
-        uint32_t common[8] = {1, 32}, error[5] = {0, 0, 0, 0, R_MODULE(110, 300)};
+        uint32_t common[8] = {1, 32}, error[5] = {0, 0, 0, 0, SHOWN[i].result};
         push(c, h, acc, (uint8_t *)common, sizeof common);
         push(c, h, acc, (uint8_t *)error, sizeof error);
         CHECK_EQ(CALL(c, h, acc, 10)[6], 0);
         CHECK(wait_active());
         run_ms(60);
         applet_controller_view(&v);
-        CHECK(v.screen == APPLET_ERROR_VIEW && v.error_code == error[4]);
+        CHECK(v.screen == (SHOWN[i].title ? APPLET_NOTICE_VIEW : APPLET_ERROR_VIEW) && v.error_code == error[4]);
+        CHECK(!SHOWN[i].title || (!strcmp(v.title_key, SHOWN[i].title) && v.body_key));
         press(&p[0], PAD_A);
         CHECK(wait_end(c, ev));
         dom_close(c, h, acc);
         st_svc(c, 0x16, 1, (uint64_t)ev);
     }
+    // a notice of ours: only with a screen to draw it, and it closes as the others do
+    CHECK(applet_controller_observe(notice_seen, NULL));
+    CHECK(applet_show_notice("ui.save.refused.title", "ui.save.refused.body", "C:/saves/x"));
+    CHECK(wait_active());
+    run_ms(60);
+    applet_controller_view(&v);
+    CHECK(v.screen == APPLET_NOTICE_VIEW && !strcmp(v.path, "C:/saves/x") && !strcmp(v.title_key, "ui.save.refused.title"));
+    CHECK(!applet_show_notice("ui.save.refused.title", "ui.save.refused.body", ""));   // one at a time
+    press(&p[0], PAD_A);
+    for (int i = 0; i < 200 && applet_controller_active(); i++) run_ms(10);
+    CHECK(!applet_controller_active());
     pads_gone(d, 1);
     CHECK_EQ(st_svc(c, 0x16, 1, (uint64_t)h), 0);
 }

@@ -8,10 +8,12 @@
 
 #include "base/cfg.h"
 #include "base/cfg_hooks.h"
+#include "base/cfg_menu.h"
 #include "base/picture_shape.h"
 #include "vk_int.h"
 
 enum { MONITORS = 16, MODES = 512, SHOWN = 48, KEEP_NS = 2000000000 };
+_Static_assert(SHOWN + 1 <= CFG_CHOICES_MAX, "the menu shows borderless and every mode");
 
 int vk_display_mode_parse(const char *v, PlatMode *out) {
     *out = (PlatMode){0};

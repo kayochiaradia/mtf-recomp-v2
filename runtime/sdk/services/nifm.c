@@ -7,7 +7,8 @@
 #include "services.h"
 #include "lan.h"
 
-static atomic_int accepted;
+static atomic_int accepted, lan_refused;
+int nifm_lan_refused(void) { return atomic_load(&lan_refused); }
 
 #define NO_INTERNET R_MODULE(110, 300)
 
@@ -60,7 +61,9 @@ static void change_request(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
     if (q->cmd == 1) s->result = r->result;
     else {
         // Observed for the LAN menu. Requests without this confirmation option remain offline.
-        set_active(r, q->cmd == 4 && r->preset == 2 && r->confirmation == 1 && lan_select(&r->lan));
+        int lan = q->cmd == 4 && r->preset == 2 && r->confirmation == 1;
+        set_active(r, lan && lan_select(&r->lan));
+        if (q->cmd == 4) atomic_store(&lan_refused, lan && !r->active);
         r->result = q->cmd == 4 && !r->active ? NO_INTERNET : 0;
         kern_event_signal(r->changed);
         kern_event_signal(r->finished);

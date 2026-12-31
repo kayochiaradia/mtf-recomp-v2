@@ -14,4 +14,5 @@ void vk_objects_flush(VkRec *r);
 VkImageView vk_objects_vectors(VkRec *r, VkExtent2D extent, int *ready);
 int vk_objects_waiting(void);
 void vk_objects_present(void);
+void vk_objects_release(unsigned index);   // a view that is no longer drawn
 void vk_objects_stop(void);

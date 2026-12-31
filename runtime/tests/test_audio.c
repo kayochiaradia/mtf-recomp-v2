@@ -76,7 +76,7 @@ static void t_volume(Cpu *c) {
 static float group_gain(float volume, uint32_t id) {
     uint32_t bits;
     memcpy(&bits, &volume, 4);
-    bits = sound_group_gain_bits(bits, id);
+    bits = sound_group_gain_bits(bits, id, 0, 0);
     memcpy(&volume, &bits, 4);
     return volume;
 }

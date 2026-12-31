@@ -40,8 +40,11 @@
 #include "npad.h"
 #include "pad_gamepad.h"
 #include "pad_hd.h"
+#include "hit_triggers.h"
 #include "pad_hd_page.h"
+#include "pad_hd_volume.h"
 #include "pad_map.h"
+#include "pad_speaker.h"
 #include "pad_switch2.h"
 #include "platform/platform.h"
 
@@ -73,7 +76,7 @@ _Static_assert(SAME(GP_TYPE_XBOX360, SDL_GAMEPAD_TYPE_XBOX360) && SAME(GP_TYPE_P
     X(SDL_GetGamepadAxis) X(SDL_GamepadHasSensor) X(SDL_SetGamepadSensorEnabled) X(SDL_GetGamepadSensorData)           \
     X(SDL_RumbleGamepad) X(SDL_SetGamepadPlayerIndex) X(SDL_GetGamepadPowerInfo) X(SDL_GetGamepadConnectionState)      \
     X(SDL_GetGamepadProperties) X(SDL_GetBooleanProperty) X(SDL_GetGamepadSerial) X(SDL_GetGamepadPath)            \
-    X(SDL_GetGamepadSteamHandle) X(SDL_GetGamepadID)
+    X(SDL_GetGamepadSteamHandle) X(SDL_GetGamepadID) X(SDL_SendGamepadEffect)
 
 static struct {
     void *lib;
@@ -108,6 +111,7 @@ typedef struct Slot {
     PadDevice *dev;
     int sensors;        // its motion sensors are read: 0, 1, 2 (a Joy-Con pair's own: ACCEL_L / GYRO_L, _R)
     int hd;             // its family has a RenHDrum engine: pad_hd.c may give it to RenHDrum
+    int volume;         // its Windows volume is asked for (pad_hd_volume.h): a wired DualSense RenHDrum plays
     struct Slot *next;
     // under g.lock
     GpSamples samples;
@@ -172,20 +176,51 @@ int hos_sdl_init(uint32_t subsystems) {
     return 1;
 }
 
+// How long the bridge keeps its caller, which holds npad.c's lock (hid's threads read the controllers under it): two
+// clock reads a value, reported at the end. Atomics: hid's IPC threads and this one call it.
+// doc: docs/dev/reference/input.md#hd-rumble
+#define VIB_SLOW_NS 1000000ull
+static struct {
+    uint64_t values, slow, worst_ns;
+} g_vib;
 static void hd_vibrate(void *ctx, int side, const PadVibration *v) {
-    (void)ctx;
-    rh_vibration(side, v->amp_low, v->freq_low, v->amp_high, v->freq_high);
+    SDL_Gamepad *pad = __atomic_load_n(&((Slot *)ctx)->pad, __ATOMIC_ACQUIRE);
+    if (!pad) return;   // closed at exit (quiet): to the bridge no pad means every pad
+    uint64_t t0 = plat_now_ns();
+    if (!rh_vibration_for(pad, side, v->amp_low, v->freq_low, v->amp_high, v->freq_high)) pad_hd_dropped();
+    uint64_t ns = plat_now_ns() - t0, worst = __atomic_load_n(&g_vib.worst_ns, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_vib.values, 1, __ATOMIC_RELAXED);
+    if (ns > VIB_SLOW_NS) __atomic_fetch_add(&g_vib.slow, 1, __ATOMIC_RELAXED);
+    while (ns > worst && !__atomic_compare_exchange_n(&g_vib.worst_ns, &worst, ns, 0, __ATOMIC_RELAXED,
+                                                      __ATOMIC_RELAXED)) {}
+}
+static void vib_report(void) {
+    uint64_t n = __atomic_load_n(&g_vib.values, __ATOMIC_RELAXED);
+    if (!n) return;
+    rt_log("input: RenHDrum took %llu vibration values, the slowest call %.2f ms, %llu over 1 ms",
+           (unsigned long long)n, (double)__atomic_load_n(&g_vib.worst_ns, __ATOMIC_RELAXED) / 1e6,
+           (unsigned long long)__atomic_load_n(&g_vib.slow, __ATOMIC_RELAXED));
 }
 
-// The bridge behind pad_hd.c's routing, on this thread (rh_attach and rh_detach call SDL).
+// The bridge behind pad_hd.c's routing, on this thread (rh_attach and rh_detach call SDL); `pad` is our Slot.
+static int playing(Slot *s, int on) {   // the volume follows whether RenHDrum plays a wired DualSense
+    int want = on && SD(SDL_GetGamepadType, s->pad) == SDL_GAMEPAD_TYPE_PS5 &&
+               SD(SDL_GetGamepadConnectionState, s->pad) == SDL_JOYSTICK_CONNECTION_WIRED;
+    if (want && !s->volume) pad_hd_volume_start(NULL);
+    if (!want && s->volume) pad_hd_volume_stop();
+    s->volume = want;
+    return on;
+}
 static int bridge_attach(void *ctx, void *pad) {
     (void)ctx;
-    rh_attach(pad);
-    return rh_is_active(pad);
+    Slot *s = pad;
+    rh_attach(s->pad);
+    return playing(s, rh_is_active(s->pad));
 }
 static void bridge_detach(void *ctx, void *pad) {
     (void)ctx;
-    rh_detach(pad);
+    rh_detach(((Slot *)pad)->pad);
+    playing(pad, 0);   // after the bridge's last sound
 }
 static void bridge_enable(void *ctx, int on) {
     (void)ctx;
@@ -193,7 +228,7 @@ static void bridge_enable(void *ctx, int on) {
 }
 static int bridge_active(void *ctx, void *pad) {
     (void)ctx;
-    return rh_is_active(pad);
+    return playing(pad, rh_is_active(((Slot *)pad)->pad));
 }
 
 // ---- RenHDrum's own options behind HD rumble's page (pad_hd_page.c): the bridge's rh_option_* calls, its status
@@ -241,15 +276,68 @@ static int opt_demo(void *ctx, uint32_t t_ms, PadVibration *l, PadVibration *r) 
     return running;
 }
 
-static void start_page(void) {
+// The test vibration's pulse on L2/R2, on a DualSense with HD Haptics+ on and only on a trigger held then
+static void opt_test(void *ctx) {
+    (void)ctx;
+    rh_trigger_test_start();
+}
+
+// Whether the player has a renhdrum.ini, asked before the library loads (the bridge keeps it beside the program).
+static int settings_file_there(void) {
+    char path[1024];
+    return !plat_exe_dir(path, sizeof path - 16) || plat_file_exists(strcat(path, "\\renhdrum.ini"));
+}
+
+static void start_page(int fresh) {
     char path[1024];
     void *lib = plat_exe_dir(path, sizeof path - 16) ? (strcat(path, "\\renhdrum.dll"), plat_lib_open(path)) : NULL;
     uint32_t (*version)(void) = lib ? (uint32_t(*)(void))plat_lib_sym(lib, "renhdrum_version") : NULL;
     g_demo = lib ? (__typeof__(g_demo))plat_lib_sym(lib, "renhdrum_demo_sample") : NULL;
     pad_hd_page_start(&(HdOptionsSource){.count = opt_count, .at = opt_at, .get = opt_get, .set = opt_set,
                                          .reset = opt_reset, .status = opt_status,
-                                         .demo = g_demo ? opt_demo : NULL, .version = version ? version() : 0});
+                                         .demo = g_demo ? opt_demo : NULL, .test = opt_test,
+                                         .version = version ? version() : 0, .fresh = fresh});
 }
+#endif
+
+// ---- the triggers' effects behind hit_triggers.c: SDL's driver writes them by cable and by Bluetooth. RenHDrum's
+// bridge stops its own output on a trigger the host owns; its haptics and its speaker go on.
+static int trigger_send(void *ctx, void *pad, const uint8_t report[TRIGGER_REPORT]) {
+    (void)ctx;
+    SDL_Gamepad *p = ((Slot *)pad)->pad;
+    return p && SD(SDL_SendGamepadEffect, p, report, TRIGGER_REPORT);
+}
+static void trigger_own(void *ctx, int on) {
+    (void)ctx;
+    rt_log("input: the triggers are %s", on ? "the match's (hit-triggers)" : "RenHDrum's own again");
+#if MTF_RENHDRUM
+    if (g.rh_loaded) rh_trigger_external(0, on), rh_trigger_external(1, on);
+#endif
+}
+
+// ---- the hits' sounds on the controller's speaker behind pad_speaker.c: RenHDrum mixes them with the vibration
+#if MTF_RENHDRUM
+// ours, added to the bridge by tools/build/renhdrum-speaker-pad.patch
+int rh_game_audio_push_for(void *pad, uint32_t voice_id, int cls, const float *pcm, size_t frames, int channels,
+                           int rate);
+static int speaker_play(void *ctx, void *pad, uint32_t voice, const float *pcm, int frames, int rate) {
+    (void)ctx;
+    Slot *s = pad;
+    if (s->volume && pad_hd_volume_own()) return 0;   // Windows plays the whole game on it already
+    return rh_game_audio_push_for(s->pad, voice, RENHDRUM_SND_HIT, pcm, (size_t)frames, 1, rate);
+}
+static const char *speaker_quiet(void *ctx) {
+    (void)ctx;
+    int v = 0;
+    if (!g.rh_loaded || !pad_hd_on()) return "still: HD rumble is off";
+    return rh_option_get("dualsense_hd_haptics", &v) == RENHDRUM_OK && v ? NULL : "still: HD Haptics+ is off";
+}
+static const SpeakerSink SPEAKER = {.play = speaker_play, .quiet = speaker_quiet};
+#else
+static int speaker_play(void *ctx, void *pad, uint32_t voice, const float *pcm, int frames, int rate) {
+    return (void)ctx, (void)pad, (void)voice, (void)pcm, (void)frames, (void)rate, 0;
+}
+static const SpeakerSink SPEAKER = {.play = speaker_play};
 #endif
 
 // ---- a gamepad's readings
@@ -489,7 +577,7 @@ static void open_gamepad(SDL_JoystickID id) {
     d.id = ident;
     GpSource src = {.ctx = s, .read = src_read, .rumble = src_rumble, .lights = src_lights};
 #if MTF_RENHDRUM
-    // RenHDrum has an engine for its family: it may play it, while it is player 1's (pad_hd.c)
+    // RenHDrum has an engine for its family: it may play it, while a player holds it (pad_hd.c)
     if (pad_map_hd_engine(&d) && g.rh_loaded) src.hd = hd_vibrate, s->hd = 1;
     if (d.stand_in) rt_log("input: %s is a virtual gamepad (Steam Input's, or SDL's): no HD rumble on it", d.name);
 #endif
@@ -500,18 +588,20 @@ static void open_gamepad(SDL_JoystickID id) {
     s->dev = pad_gamepad_new(&d, &src, g.face);
     rt_log("input: %s [%s]: style of %s, %s, %s, %s", s->dev->name, s->dev->id, kind_text(f->kind),
            d.sensors ? "motion sensors" : "no motion sensor",
-           s->dev->vibration == PAD_VIB_HD ? "HD rumble as player 1 (RenHDrum), else rumble" :
+           s->dev->vibration == PAD_VIB_HD ? "HD rumble (RenHDrum), else rumble" :
            s->dev->vibration == PAD_VIB_RUMBLE ? "rumble" : "no vibration",
            s->dev->set_player ? "player lights" : "no player lights");
     s->next = g.slots, g.slots = s;
     npad_device_add(s->dev, NPAD_JOIN_OWN);
-    if (s->hd) pad_hd_add(s->dev, p);
+    if (s->hd) pad_hd_add(s->dev, s);
+    if (pad_map_hd_engine(&d) == HD_DUALSENSE) hit_triggers_add(s->dev, s), pad_speaker_add(s->dev, s);
     listed_update();
 }
 
 static void close_slot(Slot *s) {
     npad_device_remove(s->dev);   // hid's sampler no longer calls it once this returns
     listed_remove(s);
+    hit_triggers_remove(s->dev), pad_speaker_remove(s->dev);
     if (s->hd) pad_hd_remove(s->dev);   // RenHDrum lets it go if it played it
     SD(SDL_CloseGamepad, s->pad);
     pad_gamepad_free(s->dev);
@@ -673,13 +763,14 @@ static void load_renhdrum(int listing) {
 #if MTF_RENHDRUM
     rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
     rh_set_enabled(listing || pad_hd_on());
+    int fresh = !settings_file_there();
     int up = TIMED("RenHDrum's load", rh_load());
     __atomic_store_n(&g.rh_loaded, up, __ATOMIC_RELEASE);
     if (!up) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
     else if (!listing) {
         pad_hd_start(&(HdBridge){.attach = bridge_attach, .detach = bridge_detach, .enable = bridge_enable,
                                  .active = bridge_active});
-        start_page();
+        start_page(fresh);
     }
 #else
     (void)listing;
@@ -695,6 +786,8 @@ static void start(void) {
         return;
     }
     load_renhdrum(0);
+    hit_triggers_start(&(TriggerSink){.send = trigger_send, .own = trigger_own});
+    pad_speaker_start(&SPEAKER);
     up_step("RenHDrum");
     g.state = 1;
     g.up_ns = plat_now_ns();
@@ -712,15 +805,18 @@ static void start(void) {
 // doc: docs/dev/reference/input.md#at-exit
 static void quiet(void) {
     for (Slot *s = g.slots; s; s = s->next) SD(SDL_RumbleGamepad, s->pad, 0, 0, 0);
+    hit_triggers_stop(), pad_speaker_stop();
     pad_hd_page_stop();
     pad_hd_stop();   // the controller RenHDrum plays goes back to its motors (still: the game's values stop here)
 #if MTF_RENHDRUM
     if (g.rh_loaded) rh_shutdown();
+    vib_report();
 #endif
     int n = 0;
     for (Slot *s = g.slots; s; s = s->next, n++) {
-        SD(SDL_CloseGamepad, s->pad);
-        s->pad = NULL;
+        SDL_Gamepad *pad = s->pad;
+        __atomic_store_n(&s->pad, NULL, __ATOMIC_RELEASE);   // hid's threads may still send it values (hd_vibrate)
+        SD(SDL_CloseGamepad, pad);
     }
     g.closed = n;
 }
@@ -776,7 +872,10 @@ static void gamepads_thread(void *arg) {
         }
         if (!on_read) poll_slots(want, now);
         __atomic_store_n(&g.open, g.slots != NULL, __ATOMIC_RELEASE);
-        TIMED("pad_hd_update (RenHDrum)", pad_hd_update());   // RenHDrum follows player 1's controller
+        TIMED("pad_hd_update (RenHDrum)", pad_hd_update(now));   // RenHDrum follows the players
+        TIMED("hit_triggers_round", hit_triggers_round(now));
+        TIMED("pad_speaker_round (RenHDrum)", pad_speaker_round(now));
+        TIMED("pad_hd_volume_pump (Windows' audio)", pad_hd_volume_pump(now));
         // HD rumble's page: the menu's changes, the test vibration
         TIMED("pad_hd_page_pump (RenHDrum)", pad_hd_page_pump(now));
         if (now >= g.next_flush_ns) {
@@ -884,7 +983,7 @@ void pad_sdl_list(FILE *out) {
         SDL_Gamepad *p = pads[i];
         const char *vib = desc[i].rumble ? "rumble" : "none";
 #if MTF_RENHDRUM
-        if (pad_map_hd_engine(&desc[i]) && g.rh_loaded) {   // what RenHDrum could drive (player 1's in a run)
+        if (pad_map_hd_engine(&desc[i]) && g.rh_loaded) {   // what RenHDrum could drive
             rh_attach(p);
             if (rh_is_active(p)) vib = "hd";
             rh_detach(p);

@@ -7,6 +7,7 @@
 
 #include "base/cfg.h"
 #include "fs/save_backup.h"
+#include "fs/host_tree.h"
 #include "fs/save_store.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
@@ -441,6 +442,62 @@ static int newest_is(const char *dir, const char *text) {
     return same;
 }
 
+typedef struct { const char *dir, *text; int found; } Holds;
+static int holds_cb(void *ctx, const char *name, int is_dir, uint64_t size) {
+    (void)size;
+    Holds *h = ctx;
+    char p[1400];
+    snprintf(p, sizeof p, "%s/%s/a.bin", h->dir, name);
+    uint64_t n = 0;
+    char *t = is_dir && name[0] == '2' ? (char *)plat_file_read(p, &n) : NULL;
+    h->found |= t && n == 4 && !memcmp(t, h->text, 4);
+    free(t);
+    return 1;
+}
+static int holds(const char *dir, const char *text) {
+    Holds h = {dir, text, 0};
+    plat_dir_list(dir, holds_cb, &h);
+    return h.found;
+}
+
+// The host refuses the commit (`current` cannot be replaced: a full folder has its name): the game gets the console's
+// "no space", the player is told once, the last commit stays, and the next commit that can be made has everything.
+static int g_told;
+static void told(const char *dir) { g_told += dir[0] != 0; }
+static void t_unwritten(Cpu *c) {
+    (void)c;
+    char dir[1100], cur[1200], in[1300];
+    CHECK(st_folder("save-unwritten", dir, sizeof dir));
+    SaveFs *s = NULL;
+    save_watch_failure(told);
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    put(s, "one1");
+    snprintf(cur, sizeof cur, "%s/current", dir), snprintf(in, sizeof in, "%s/x", cur);
+    CHECK(plat_file_delete(cur) && plat_dir_create(cur) && plat_file_write(in, "x", 1));
+    SaveFile *f = NULL;
+    CHECK_EQ(save_file_open(s, "/a.bin", SAVE_OPEN_WRITE, &f), 0);
+    CHECK_EQ(save_file_write(f, 0, "two2", 4, 1), 0);
+    save_file_close(f);
+    CHECK_EQ(save_commit(s), R_FS_USABLE_SPACE_NOT_ENOUGH);
+    CHECK_EQ(save_commit(s), R_FS_USABLE_SPACE_NOT_ENOUGH);
+    CHECK_EQ(g_told, 1);
+    snprintf(in, sizeof in, "%s/c1", dir);
+    CHECK_EQ(plat_path_kind(in), 2);
+    CHECK(host_tree_remove(cur));
+    CHECK_EQ(save_commit(s), 0);
+    save_close(s);
+    CHECK_EQ(save_open(dir, &s), 0);
+    char got[4] = "";
+    uint64_t n = 0;
+    CHECK_EQ(save_file_open(s, "/a.bin", SAVE_OPEN_READ, &f), 0);
+    CHECK_EQ(save_file_read(f, 0, got, 4, &n), 0);
+    CHECK(n == 4 && !memcmp(got, "two2", 4));
+    save_file_close(f);
+    save_close(s);
+    save_watch_failure(NULL);
+}
+
 static void t_backups(Cpu *c) {
     (void)c;
     char dir[1100], keep[1200], own[1300];
@@ -472,6 +529,41 @@ static void t_backups(Cpu *c) {
     }
     CHECK_EQ(entries(keep), SAVE_BACKUPS + 1);
     CHECK_EQ(plat_path_kind(own), 2);
+    save_close(s), s = NULL;             // the refusal is a run's first read, before it saves anything
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    save_keep_backups(s, keep);
+    plat_sleep_ns(1100000000ull);        // its name is a later second
+    // the game does not take the save it read: that state is kept under a name the limit does not count, once
+    char where[1400], again[1400];
+    CHECK(save_keep_unreadable(where, sizeof where) && strstr(where, "/keep/unreadable-"));
+    CHECK_EQ(entries(keep), SAVE_BACKUPS + 2);
+    CHECK(save_keep_unreadable(again, sizeof again) && !strcmp(where, again));
+    CHECK_EQ(entries(keep), SAVE_BACKUPS + 2);
+    put(s, "next");                      // the game writes its new one: another state, another copy
+    CHECK_EQ(plat_path_kind(where), 2);
+    CHECK(save_keep_unreadable(again, sizeof again) && strcmp(where, again));
+    // the last state before the refused one outlives the limit; the one before it does not
+    CHECK(holds(keep, "r011") && holds(keep, "r010"));
+    for (int i = 0; i < SAVE_BACKUPS + 2; i++) {
+        char text[8];
+        snprintf(text, sizeof text, "n%03d", i);
+        save_close(s), s = NULL;
+        CHECK_EQ(save_open(dir, &s), 0);
+        if (!s) return;
+        save_keep_backups(s, keep);
+        plat_sleep_ns(110000000ull);
+        put(s, text);
+    }
+    CHECK(holds(keep, "r011"));
+    CHECK(!holds(keep, "r010"));
+    CHECK(holds(keep, "n011"));
+    save_close(s);
+    CHECK(!save_keep_unreadable(where, sizeof where));   // no save open
+    // without a folder for copies: beside the save
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    CHECK(save_keep_unreadable(where, sizeof where) && strstr(where, "/save.unreadable/unreadable-"));
     save_close(s);
 }
 
@@ -526,6 +618,7 @@ const SelfTest st_saves[] = {
     {"saves-leftover", NULL, t_save_leftover},
 #endif
     {"saves-backups", NULL, t_backups},
+    {"saves-unwritten", NULL, t_unwritten},
     {"saves-platform-files", NULL, t_plat_files},
     {"saves-paths", NULL, t_save_paths},
     {"saves-store", NULL, t_save_store},

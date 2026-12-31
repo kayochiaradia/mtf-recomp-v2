@@ -30,6 +30,9 @@ enum {
 typedef enum { PAD_KIND_FULL, PAD_KIND_JOY_LEFT, PAD_KIND_JOY_RIGHT, PAD_KIND_JOY_PAIR } PadKind;
 // Its actuators: none, a plain rumble motor per side, or the console's linear actuators (HD rumble; input.md#vibration)
 typedef enum { PAD_VIB_NONE, PAD_VIB_RUMBLE, PAD_VIB_HD } PadVibKind;
+// How strongly a controller plays an amplitude (hit_vibration.c undoes it, so a pulse comes out as strong as it was
+// meant): as it is; RenHDrum's DualSense, min(1, 3.5 a^0.75), full from 0.19 on; plain rumble's motors (rumble.h).
+typedef enum { PAD_LAW_LINEAR, PAD_LAW_DUALSENSE, PAD_LAW_MOTORS } PadVibLaw;
 
 // Motion in the console's units and axes (input.md#six-axis-sensors): acceleration in G as gravity reads it (lying
 // flat, face up: 0, 0, -1), angular velocity in revolutions a second; x to the right, y toward the top edge (away from
@@ -80,6 +83,7 @@ struct PadDevice {
     // Plays one actuator's value (side 0 left, 1 right: a pair's Joy-Cons, a whole controller's grips) until the next
     // one; NULL when it has none. Called with npad.c's lock held: it must not call back into npad.c.
     void (*vibrate)(PadDevice *d, int side, const PadVibration *v);
+    PadVibLaw (*vib_law)(const PadDevice *d);   // how strong its values come out now; NULL: as they are
     // The player number the console would light on it (1..8; 0: none), as its player lights or light bar show it;
     // NULL when it has none. Called with npad.c's lock held: it must only record the number.
     void (*set_player)(PadDevice *d, int player);

@@ -244,6 +244,13 @@ static void t_fake(Cpu *cpu) {
     end();
     fake.update = 0;
     fake.available = 1;
+    cfg_set("dlss-model", "e", "DLSS test");   // a retired model still named in a settings file: the driver's default
+    begin();
+    CHECK(!strcmp(vk_dlss_status(), "ready") && !menu_status().model);
+    end();
+    memset(&fake, 0, sizeof fake);
+    fake.init_result = NGX_SUCCESS, fake.available = 1;
+    cfg_set("dlss-model", "k", "DLSS test");
     begin();
     CHECK(!strcmp(vk_dlss_status(), "ready"));
     st = menu_status();

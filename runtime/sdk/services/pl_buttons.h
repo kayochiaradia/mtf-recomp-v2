@@ -59,3 +59,10 @@ int pl_buttons_refresh(uint64_t now_ns);
 // The error the game read from its glyph cache, or "full" after a change of the icons: called by the game's generated
 // code (recomp/versions.py GLYPH_CACHE_SITES).
 uint32_t glyph_cache_full(uint32_t full);
+
+// The letters the game's own button pictures show (texts whose buttons are pictures, not glyphs), 2 bits a button from
+// A, B, X, Y: the letter printed on the pad's button that presses it. doc: docs/dev/reference/fonts.md#button-pictures-in-texts
+uint32_t pl_buttons_letters(const char *family, int position, PadLayout layout);
+// The place in the game's list of button pictures (the text's code less 0x80) of the picture to show for `place`:
+// called by the game's generated code (recomp/versions.py TEXT_ICON_SITES), any of its threads.
+uint32_t text_icon(uint32_t place);

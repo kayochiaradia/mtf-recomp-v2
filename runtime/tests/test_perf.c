@@ -191,7 +191,9 @@ static uint64_t ff_cpu_ns(void) { return g_fnow / 8 * 3; }   // 3/8 of a process
 static uint32_t ff_cpus(void) { return 12; }
 static int g_fpace = 60;
 static int ff_pace(void) { return g_fpace; }
-static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_counters, ff_vram, ff_ram, ff_cpu_ns, ff_cpus, ff_pace};
+static int g_froom;            // a match in a room: its ping 32 ms, 5 of the last 64 steps waited
+static int ff_room(int *ping_ms, int *stalled) { return *ping_ms = 32, *stalled = 5, g_froom; }
+static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_counters, ff_vram, ff_ram, ff_cpu_ns, ff_cpus, ff_pace, ff_room};
 
 static int near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
@@ -281,6 +283,13 @@ static void t_model(Cpu *c) {
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
     CHECK(near(s->target_ms, 1000.0f / 30));
     g_fpace = 60;
+    CHECK(!s->room);
+    g_froom = 1, t += 250 * MS, g_fnow = t;   // a match in a room began: read with the texts
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FPS, t);
+    CHECK(s->room && s->ping_ms == 32 && s->stalled == 5);
+    g_froom = 0, t += 250 * MS, g_fnow = t;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FPS, t);
+    CHECK(!s->room);
     ui_perf_model_free(&m);
     ff_smaa = 3;
     // the same readings as A and B on a new model, in the menu's other language
@@ -400,7 +409,7 @@ static void t_place(Cpu *c) {
     static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack), in each language
     const char *const *languages;
     int nlangs = ui_strings_languages(&languages);
-    static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+    static const float ZOOM[3] = {0.867f, 1.0f, 1.333f};   // menu-size small, medium, large
     static const float UNIT[3] = {0.78f, 0.9f, 1.2f}, EDGE[3] = {0.025f, 0.025f, 0.05f};   // Longshot's Auto size
     // 720p and 1440p (the owner's two checks), 1080p, 4K, and a 21:9 window
     static const uint32_t WIN[5][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2560, 1080}};
@@ -429,6 +438,7 @@ static void t_place(Cpu *c) {
                 static UiPerfStats wide;
                 wide = S[mode];
                 widest_stats(&wide);
+                wide.room = 1, wide.ping_ms = 1888, wide.stalled = 64;   // the room's line is drawn too
                 for (int v = 0; v < 2; v++) {   // the docs' numbers, then the widest
                     ui_perf_layout_forget();
                     static UiPerfText texts[200];

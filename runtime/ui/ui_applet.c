@@ -2,46 +2,30 @@
 // docs/dev/reference/ui.md#the-controller-applet
 #include "ui_applet.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "base/version.h"
 #include "ui_image.h"
 #include "ui_strings.h"
 #include "ui_text.h"
 #include "ui_theme.h"
+#include "ui_view.h"
 
 #define CARD_GAP 24.0f
 #define CARD_W_MAX 366.0f
-#define CARD_TOP 300.0f      // below the header and the request line
 #define CARD_BAR 6.0f
 #define PANEL UI_HEX(0xf1f1f1, 255)
 #define BAND UI_HEX(0x323232, 255)
 #define INK UI_HEX(0x37383c, 255)
 #define MUTED UI_HEX(0x656870, 255)
 #define BLUE UI_HEX(0x3568ad, 255)
+#define WHITE UI_HEX(0xf4f6f8, 255)
+#define SIDE 72.0f           // the support screen's side padding
 
-static UiStyle style(float size, UiWeight w, float track, int upper, uint32_t rgba) {
-    return (UiStyle){size, w, track, upper, rgba};
-}
-
-// The whole window, opaque: the console's applet hides the game.
-static void backdrop(UiList *l, UiRect s) {
-    ui_rect(l, s, UI_RGBA(9, 10, 13, 255));
-    float cx = s.x + s.w * 0.5f, cy = s.y + s.h * 0.4f, rx = s.w * 1.2f, ry = s.h * 0.9f;
-    ui_ellipse_ring(l, cx, cy, rx * 0.55f, ry * 0.55f, rx, ry, UI_C_VIGNETTE & 0xffffffu, UI_C_VIGNETTE);
-}
-
-// The logo, "MTF RECOMP · V2" and the title; the request under it.
-static void strap_header(UiList *l, UiRect s, const char *title) {
-    float x = s.x + UI_PAD_X, top = s.y + UI_HEAD_TOP;
-    if (ui_logo_present()) {
-        ui_logo(l, (UiRect){x, top + 2.5f, UI_LOGO, UI_LOGO});
-        x += UI_LOGO + UI_LOGO_GAP;
-    }
-    UiStyle sm = style(UI_SMALL_SIZE, UI_BOLD, UI_SMALL_TRACK, 1, UI_C_DIM);
-    ui_text(l, x, ui_baseline_centred(top + 7.5f, &sm), "MTF Recomp · v2", &sm);
-    UiStyle h1 = style(UI_H1_SIZE, UI_EXTRABOLD, UI_H1_TRACK, 1, UI_C_TEXT);
-    ui_text(l, x, ui_baseline_centred(top + 34.0f, &h1), title, &h1);
+static UiStyle style(float size, UiWeight w, uint32_t rgba) {
+    return (UiStyle){size, w, 0, 0, rgba, UI_FONT_MENU};
 }
 
 // What the game asked for, in words.
@@ -55,7 +39,7 @@ static void request_text(const ControllerAppletView *v, char *out, size_t cap) {
 }
 
 static void centred(UiList *l, float cx, float cy, const char *text, float size, uint32_t color) {
-    UiStyle st = style(size, UI_REGULAR, 0, 0, color);
+    UiStyle st = style(size, UI_REGULAR, color);
     ui_text(l, cx - ui_text_width(l, text, &st) * 0.5f, ui_baseline_centred(cy, &st), text, &st);
 }
 
@@ -106,14 +90,14 @@ static void card(UiList *l, const ControllerAppletView *v, int i, UiRect r) {
             pair_symbol(l, cx, r.y + r.h * 0.38f, BLUE, UI_HEX(0xffffff, 255));
         else
             pad_symbol(l, cx, r.y + r.h * 0.38f, BLUE);
-        UiStyle st = style(23, UI_SEMIBOLD, 0, 0, INK);
+        UiStyle st = style(23, UI_SEMIBOLD, INK);
         if (ui_text_width(l, name, &st) < r.w - 24)
             centred(l, cx, r.y + r.h * 0.57f, name, 23, INK);
         else
             ui_text_wrap(l, r.x + 12, r.y + r.h * 0.51f, r.w - 24, 27, 2, name, &st, 1);
     }
     if (explain) {
-        UiStyle st = style(19, UI_REGULAR, 0, 0, MUTED);
+        UiStyle st = style(19, UI_REGULAR, MUTED);
         ui_clip(l, r);
         ui_text_wrap(l, r.x + 16, r.y + r.h * 0.69f, r.w - 32, 24, 4, v->explain[i], &st, 1);
         ui_clip_none(l);
@@ -121,32 +105,17 @@ static void card(UiList *l, const ControllerAppletView *v, int i, UiRect r) {
 }
 
 // A button prompt: the button's icon (the keyboard's key cap for the keyboard family) and its label.
-static float prompt(UiList *l, float x, float cy, int b, const char *label, const UiAppletPrompts *p, int dim) {
-    uint32_t key_bg = dim ? ui_alpha(UI_C_KEY_BG, 0.3f) : UI_C_KEY_BG;
+static void prompt(UiList *l, float x, float cy, int b, const char *label, const UiAppletPrompts *p, uint32_t rgba) {
     const char *key = b ? p->key_b : p->key_a;
     int kb = p->family && !strcmp(p->family, "keyboard") && key;
-    float w = kb ? ui_icon(l, x + 14, cy, 0, NULL, 0, key, 30, key_bg)
-                 : ui_icon(l, x + UI_KEY * 0.5f, cy, b ? 0xE0E1 : 0xE0E0, p->family, p->position, NULL, 30, key_bg);
-    if (w <= 0) w = UI_KEY;
-    x += (kb ? w : UI_KEY) + UI_KEY_GAP;
-    UiStyle st = style(UI_FOOT_SIZE, UI_BOLD, UI_FOOT_TRACK, 1, dim ? UI_C_FAINT : UI_C_DIM);
-    return x + ui_text(l, x, ui_baseline_centred(cy, &st), label, &st) + UI_FOOT_GAP;
-}
-
-// The footer: the prompts at the left, what is still needed (or that all is ready) at the right.
-static void footer(UiList *l, UiRect s, const ControllerAppletView *v, const UiAppletPrompts *p) {
-    float x0 = s.x + UI_PAD_X, x1 = s.x + s.w - UI_PAD_X;
-    float foot_y = s.y + s.h - UI_FOOT_BOTTOM - UI_KEY - UI_FOOT_TOP, cy = foot_y + UI_FOOT_TOP + UI_KEY * 0.5f;
-    ui_rect(l, (UiRect){x0, foot_y, x1 - x0, 1}, UI_C_LINE);
-    if (v->screen != CONTROLLER_APPLET_SUPPORT) {
-        prompt(l, x0, cy, 0, ui_str("ui.applet.close"), p, 0);
-        return;
-    }
-    prompt(l, x1 - 190, cy, 1, ui_str("ui.applet.cancel"), p, 0);
+    float w = kb ? ui_icon(l, x + 14, cy, 0, NULL, 0, key, 32, rgba)
+                 : ui_icon(l, x + 14, cy, b ? 0xE0E1 : 0xE0E0, p->family, p->position, NULL, 32, rgba);
+    UiStyle st = style(UI_HINT_SIZE, UI_REGULAR, rgba);
+    ui_text(l, x + (w > 28 ? w : 28) + 8, ui_baseline_centred(cy, &st), label, &st);
 }
 
 UiRect ui_applet_card(UiRect s, int max, int i) {
-    float n = (float)(max > 0 ? max : 1), avail = s.w - 2 * UI_PAD_X;
+    float n = (float)(max > 0 ? max : 1), avail = s.w - 2 * SIDE;
     float w = (avail - (n - 1) * CARD_GAP) / n;
     if (w > CARD_W_MAX) w = CARD_W_MAX;
     float x = s.x + (s.w - (n * w + (n - 1) * CARD_GAP)) * 0.5f;
@@ -162,19 +131,19 @@ static void support(UiList *l, UiRect s, const ControllerAppletView *v, const Ui
     char request[160];
     request_text(v, request, sizeof request);
     float mid = s.y + s.h * 0.112f;
-    pair_symbol(l, cx - 310, mid, UI_C_TEXT, BAND);
-    pad_symbol(l, cx + 310, mid, UI_C_TEXT);
-    centred(l, cx, mid, request, 27, UI_C_TEXT);
+    pair_symbol(l, cx - 310, mid, WHITE, BAND);
+    pad_symbol(l, cx + 310, mid, WHITE);
+    centred(l, cx, mid, request, 27, WHITE);
     const char *join = ui_str(v->take_over ? "ui.applet.empty" : "ui.applet.rejoin");
-    UiStyle body = style(30, UI_REGULAR, 0, 0, INK);
-    if (ui_text_width(l, join, &body) > s.w - 2 * UI_PAD_X)
-        ui_text_wrap(l, s.x + UI_PAD_X, s.y + s.h * 0.26f, s.w - 2 * UI_PAD_X, 35, 2, join, &body, 1);
+    UiStyle body = style(30, UI_REGULAR, INK);
+    if (ui_text_width(l, join, &body) > s.w - 2 * SIDE)
+        ui_text_wrap(l, s.x + SIDE, s.y + s.h * 0.26f, s.w - 2 * SIDE, 35, 2, join, &body, 1);
     else
         centred(l, cx, s.y + s.h * 0.31f, join, 30, INK);
     for (int i = 0; i < v->max; i++) card(l, v, i, ui_applet_card(s, v->max, i));
 
     float cy = s.y + s.h * 0.819f;
-    UiStyle st = style(32, UI_REGULAR, 0, 0, v->can_confirm ? INK : MUTED);
+    UiStyle st = style(32, UI_REGULAR, v->can_confirm ? INK : MUTED);
     const char *done = ui_str("ui.applet.done");
     float x = cx - (ui_text_width(l, done, &st) + 64) * 0.5f;
     const char *key = p->family && !strcmp(p->family, "keyboard") ? p->key_a : NULL;
@@ -182,28 +151,41 @@ static void support(UiList *l, UiRect s, const ControllerAppletView *v, const Ui
     ui_text(l, x + 64, ui_baseline_centred(cy, &st), done, &st);
 }
 
-static void strap_guide(UiList *l, UiRect s) {
-    float w = 900, x = s.x + (s.w - w) * 0.5f, y = s.y + CARD_TOP;
-    UiStyle p = style(UI_ROW_SIZE + 2, UI_REGULAR, 0, 0, UI_C_PARA);
-    ui_rect(l, (UiRect){x, y - 24, w, 1}, UI_C_LINE);
-    ui_text_wrap(l, x, y, w, 30, 0, ui_str("ui.applet.strap.body"), &p, 1);
+// The dark screens (the strap guide, an error's code, a notice): the menu's banner and hint bar, and a card with the
+// title and the text.
+static void dark(UiList *l, const char *title, const char *text, const UiAppletPrompts *p) {
+    UiFrame f;
+    ui_frame(l, 1, &f);
+    ui_rect(l, f.screen, UI_C_BACKDROP);
+    ui_view_banner(l, &f, 1);
+    float w = fminf(960, f.screen.w - 2 * UI_EDGE), in = w - 2 * (UI_CARD_PAD_X + UI_ROWS_IN);
+    UiStyle head = style(UI_HELP_SIZE, UI_BOLD, UI_C_ACCENT), body = style(24, UI_REGULAR, UI_C_INK);
+    head.tracking = UI_SEC_TRACK;
+    float line = body.size * UI_LINE, h = line * (float)ui_text_wrap(l, 0, 0, in, line, 0, text, &body, 0);
+    UiRect c = {f.screen.x + (f.screen.w - w) * 0.5f, 0, w, h + UI_SEC_H + 2 * UI_EDGE};
+    c.y = (f.banner.y + f.banner.h + f.bar.y - c.h) * 0.5f;
+    ui_shadow(l, c, UI_R_CARD, 6, 24, UI_C_SHADOW);
+    ui_round_rect(l, c, UI_R_CARD, UI_C_SUNKEN);
+    float x = c.x + UI_CARD_PAD_X + UI_ROWS_IN;
+    ui_text_fit(l, x, ui_baseline_centred(c.y + UI_EDGE + UI_SEC_H * 0.5f - 6, &head), in, title, &head, UI_LEFT);
+    ui_text_wrap(l, x, c.y + UI_EDGE + UI_SEC_H, in, line, 0, text, &body, 1);
+    prompt(l, f.bar.x + UI_EDGE, f.bar.y + f.bar.h * 0.5f, 0, ui_str("ui.applet.close"), p, UI_C_SAND);
 }
 
 void ui_applet_draw(UiList *l, const ControllerAppletView *v, const UiAppletPrompts *p) {
     UiRect s = ui_screen(l);
+    char text[1400];
     if (v->screen == APPLET_ERROR_VIEW) {
-        backdrop(l, s);
-        strap_header(l, s, ui_str("ui.applet.error"));
-        char code[32];
-        snprintf(code, sizeof code, "%04u-%04u", 2000 + (v->error_code & 511), (v->error_code >> 9) & 8191);
-        centred(l, s.x + s.w * 0.5f, s.y + s.h * 0.5f, code, 52, UI_C_TEXT);
+        snprintf(text, sizeof text, "%04u-%04u", 2000 + (v->error_code & 511), (v->error_code >> 9) & 8191);
+        dark(l, ui_str("ui.applet.error"), text, p);
+    } else if (v->screen == APPLET_NOTICE_VIEW) {
+        ui_strf(text, sizeof text, v->body_key, "path", v->path, "version", rt_version(), NULL);
+        dark(l, ui_str(v->title_key), text, p);
     } else if (v->screen == CONTROLLER_APPLET_STRAP_GUIDE) {
-        backdrop(l, s);
-        strap_header(l, s, ui_str("ui.applet.strap.title"));
-        strap_guide(l, s);
+        dark(l, ui_str("ui.applet.strap.title"), ui_str("ui.applet.strap.body"), p);
     } else {
         support(l, s, v, p);
+        prompt(l, s.x + s.w - SIDE - 190, s.y + s.h - 60, 1, ui_str("ui.applet.cancel"), p, WHITE);
     }
-    footer(l, s, v, p);
     ui_clip_none(l);
 }

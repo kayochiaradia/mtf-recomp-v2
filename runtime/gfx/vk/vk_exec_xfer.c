@@ -235,13 +235,19 @@ static void clear_depth_stencil(VkRec *r, const uint64_t *w) {
     VkImageAspectFlags a = 0;
     if (depth_mask && r->depth->depth) a |= VK_IMAGE_ASPECT_DEPTH_BIT;
     if (smask && r->depth->stencil) a |= VK_IMAGE_ASPECT_STENCIL_BIT;
-    if (smask && smask != 0xff) vk_exec_once("stencil mask", "vk exec: a stencil clear with mask %#x clears all bits", smask);
     VkClearRect cr = clear_rect(r);
     vk_trace_log("ClearDepthStencil %g (depth mask %d) stencil %u mask %#x: depth view %u, rect %d,%d %ux%u, %u layers",
                  depth, depth_mask, stencil, smask, g_st.zt, cr.rect.offset.x, cr.rect.offset.y, cr.rect.extent.width,
                  cr.rect.extent.height, cr.layerCount);
     if (!a || !cr.rect.extent.width || !cr.rect.extent.height) return;
     if (vk_light_clear(r, r->depth)) return;   // a step without a picture (frame-pipeline.md#light-replay)
+    if (a & VK_IMAGE_ASPECT_STENCIL_BIT && smask != 0xff) {
+        if (vk_stencil_clear(r, cr.rect, stencil & 0xff, smask)) {
+            a &= ~(VkImageAspectFlags)VK_IMAGE_ASPECT_STENCIL_BIT;
+            if (!a || !vk_exec_begin_pass(r)) return;
+        } else vk_exec_once("stencil mask", "vk exec: a stencil clear with mask %#x of %u layers clears all bits", smask,
+                            cr.layerCount);
+    }
     VkClearAttachment ca = {a, 0, {.depthStencil = {depth < 0 ? 0 : depth > 1 ? 1 : depth, stencil}}};
     if (a & VK_IMAGE_ASPECT_DEPTH_BIT) {
         vk_quality_clear(r->depth->image);

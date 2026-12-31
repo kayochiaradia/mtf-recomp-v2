@@ -238,10 +238,45 @@ static void t_overlay(Cpu *c) {
     cfg_set("mods-dir", "", "test");
 }
 
+// The game plays no music file with blocks above 0x2000 bytes: such a one leaves the game's own in place.
+static void t_stream(Cpu *c) {
+    (void)c;
+    uint8_t h[0x60] = "FSTM\xff\xfe";
+    h[0x18] = 0x20;
+    memcpy(h + 0x20, "INFO", 4);
+    h[0x2c] = 0x18;               // the facts at 0x20 + 8 + 0x18
+    h[0x40 + 0x15] = 0x20;        // a block of 0x2000
+    CHECK_EQ(mods_stream_block(h, sizeof h), 0x2000);
+    CHECK_EQ(mods_stream_block(h, 0x50), 0);
+    CHECK_EQ(mods_stream_block((const uint8_t *)"RIFF\xff\xfe", 6), 0);
+
+    char dir[1100], mods[1200], name[64];
+    CHECK(plat_exe_dir(dir, 1000));
+    strcat(dir, "/selftest-mods-stream");
+    snprintf(mods, sizeof mods, "%s/mods", dir);
+    cfg_set("mods-dir", mods, "test");
+    CHECK(make_image(dir));
+    snprintf(name, sizeof name, "/1/42/snd/a.bfstm");   // an earlier run's would win from the first round
+    plat_file_delete(strcat(mods, name));
+    mods[strlen(mods) - strlen(name)] = 0;
+    for (int large = 0; large < 2; large++) {
+        h[0x40 + 0x15] = large ? 0x40 : 0x20;
+        snprintf(name, sizeof name, "%d/42/snd/a.bfstm", large);   // the first stays open: the later name wins
+        CHECK(put(mods, name, h, sizeof h));
+        CHECK_EQ(romfs_open(dir), 1);
+        make_nro();
+        put_record(1, 0, "", "snd/a.bfstm", 0xff, 32, 0);
+        CHECK_EQ(mods_apply(g_nro, sizeof g_nro), !large);
+    }
+    cfg_set("mods-dir", "", "test");
+    CHECK_EQ(romfs_open(dir), 1);
+}
+
 const SelfTest st_mods[] = {
     {"fs-mods-scramble", NULL, t_scramble},
     {"fs-mods-table", NULL, t_table},
     {"fs-mods-overlay", NULL, t_overlay},
     {"fs-mods-many", NULL, t_many},
+    {"fs-mods-stream", NULL, t_stream},
     {NULL, NULL, NULL},
 };

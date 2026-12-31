@@ -8,9 +8,9 @@
 
 #include "ui_menu.h"
 
-// The value text of row with what the upscaling rows add to label (the value's own text): Quality's size, as
+// The text of `value` of row with what the upscaling rows add to label (the value's own text): Quality's size, as
 // "Quality · 1707 × 960". 0 (out untouched) for any other row, or when no engine is chosen.
-int ui_upscale_value_text(UiMenu *m, int row, const char *label, char *out, size_t cap);
+int ui_upscale_value_text(UiMenu *m, int row, const char *value, const char *label, char *out, size_t cap);
 // The detail pane's paragraph under the row's help: Upscaler's value help and then one line per engine; Quality's
 // value help for the engine chosen. 0 (out untouched) for any other row.
 int ui_upscale_value_help(UiMenu *m, int row, char *out, size_t cap);

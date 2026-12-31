@@ -12,6 +12,7 @@
 #include "vk_neural.h"
 #include "vk_post.h"
 #include "vk_record.h"
+#include "vk_scene.h"
 #include "vk_vendor_lib.h"
 
 #define FILE_NAME "nvngx_dlssnr.dll"
@@ -27,7 +28,7 @@ static const char *const KEYS[SETTINGS] = {
 static const char *const STYLES[] = {"standard", "natural", "cinematic"};   // DLSSNR.Style 0, 1, 2
 static int g_set[SETTINGS];
 static enum { CHECK_OFF, CHECK_IDENTITY, CHECK_FLAT } g_check;   // the model's place taken
-static enum { LOOK_PICTURE, LOOK_INPUT, LOOK_ANSWER, LOOK_MOTION, LOOK_EDIT, LOOK_STRIPES } g_look;
+static enum { LOOK_PICTURE, LOOK_INPUT, LOOK_ANSWER, LOOK_MOTION, LOOK_EDIT, LOOK_STRIPES, LOOK_COMPARE } g_look;
 
 static int number(int i, const char *v) {
     if (i != STYLE) return (int)strtol(v, NULL, 0);
@@ -53,7 +54,8 @@ void vk_neural_settings(void) {
     const char *check = cfg_str("vk-neural-check");
     g_check = !strcmp(check, "identity") ? CHECK_IDENTITY : !strcmp(check, "flat") ? CHECK_FLAT : CHECK_OFF;
     g_look = !strcmp(check, "input") ? LOOK_INPUT : !strcmp(check, "answer") ? LOOK_ANSWER : !strcmp(check, "motion") ? LOOK_MOTION :
-             !strcmp(check, "edit") ? LOOK_EDIT : !strcmp(check, "stripes") ? LOOK_STRIPES : LOOK_PICTURE;
+             !strcmp(check, "edit") ? LOOK_EDIT : !strcmp(check, "stripes") ? LOOK_STRIPES :
+             !strcmp(check, "compare") ? LOOK_COMPARE : LOOK_PICTURE;
     cfg_capability_provide(CFG_CAP_DLSS5, available_cap, NULL);
 }
 
@@ -163,10 +165,15 @@ typedef struct {
     uint64_t submission;
     int reset;
 } Model;
-static Model *g_model;
+// The model remembers the pictures before: each view of split screen has its own.
+typedef struct {
+    Model *model;
+    Key asked;
+    uint64_t asked_ns, made_ns;
+} Slot;
+static Slot g_slot[SCENE_VIEWS];
 static ViewRetired *g_retired;
-static Key g_asked;
-static uint64_t g_asked_ns, g_made_ns, g_off_ns;
+static uint64_t g_off_ns;
 static int g_refused;
 
 static void dispose(ViewRetired *node) {
@@ -179,10 +186,16 @@ static void dispose(ViewRetired *node) {
     free(m);
 }
 
-static void retire(void) {
-    if (g_model) vk_view_retire(&g_retired, &g_model->retired, g_model->submission);
-    g_model = NULL;
+static void retire(Slot *slot) {
+    if (slot->model) vk_view_retire(&g_retired, &slot->model->retired, slot->model->submission);
+    slot->model = NULL;
 }
+
+static void retire_all(void) {
+    for (unsigned i = 0; i < SCENE_VIEWS; i++) retire(&g_slot[i]);
+}
+
+void vk_neural_release(unsigned index) { retire(&g_slot[index]); }
 
 static void collect(uint64_t completed) {
     if (!g_retired) return;
@@ -194,7 +207,7 @@ static void collect(uint64_t completed) {
 static const ViewSurface *refuse(const char *what, NgxResult result) {
     rt_log("dlss5: %s (%#x): the upscaler's picture is kept; turn DLSS 5 off and on to try again", what, result);
     g_refused = 1;
-    retire();
+    retire_all();
     return NULL;
 }
 
@@ -244,16 +257,16 @@ static int same(VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.hei
 
 // The model for these settings. While a slider still moves, or just after one was made, the one there goes on; a new
 // output size cannot wait. NULL: none could be made (said once).
-static Model *model(VkRec *r, const Key *want, uint64_t now) {
-    if (memcmp(&g_asked, want, sizeof *want)) g_asked = *want, g_asked_ns = now;
-    if (g_model && !memcmp(&g_model->key, want, sizeof *want)) return g_model;
-    if (g_model && same(g_model->key.display, want->display) &&
-        (now - g_asked_ns < SETTLE_MS * MS || now - g_made_ns < REMAKE_MS * MS)) return g_model;
-    retire();
+static Model *model(VkRec *r, Slot *slot, const Key *want, uint64_t now) {
+    if (memcmp(&slot->asked, want, sizeof *want)) slot->asked = *want, slot->asked_ns = now;
+    if (slot->model && !memcmp(&slot->model->key, want, sizeof *want)) return slot->model;
+    if (slot->model && same(slot->model->key.display, want->display) &&
+        (now - slot->asked_ns < SETTLE_MS * MS || now - slot->made_ns < REMAKE_MS * MS)) return slot->model;
+    retire(slot);
     Model *m = calloc(1, sizeof *m);
     if (!m) { refuse("out of memory", 0); return NULL; }
     m->key = *want, m->submission = r->job->seq, m->reset = 1;
-    g_model = m, g_made_ns = now;
+    slot->model = m, slot->made_ns = now;
     if (!make_images(m, r->cb)) { refuse("no memory for its images", 0); return NULL; }
     if (!g_check) {
         vk_dlss_lock();
@@ -310,9 +323,10 @@ const ViewSurface *vk_neural_draw(VkRec *r, const ViewInput *v) {
     uint64_t now = plat_now_ns();
     if (!s[ON]) {
         g_refused = 0;
-        if (g_model && !g_off_ns) g_off_ns = now;
-        if (g_model && now - g_off_ns > KEEP_OFF_MS * MS) retire();
-        if (g_model) g_model->reset = 1;
+        if (!g_off_ns) g_off_ns = now;
+        if (now - g_off_ns > KEEP_OFF_MS * MS) retire_all();
+        for (unsigned i = 0; i < SCENE_VIEWS; i++)
+            if (g_slot[i].model) g_slot[i].model->reset = 1;
         return NULL;
     }
     g_off_ns = 0;
@@ -324,7 +338,7 @@ const ViewSurface *vk_neural_draw(VkRec *r, const ViewInput *v) {
     want.display = display;
     want.model = (NeuralMake){vk_neural_size(display, s[RESOLUTION]), s[STYLE], s[INTENSITY], s[STRUCTURE], s[TONE],
                               s[SKIN], s[SKIN_MASK]};
-    Model *m = model(r, &want, now);
+    Model *m = model(r, &g_slot[vk_scene_view_index(v->camera)], &want, now);
     if (!m) return NULL;
     m->submission = r->job->seq;
     if (v->cut != VIEW_CONTINUOUS) m->reset = 1;
@@ -358,7 +372,7 @@ const ViewSurface *vk_neural_draw(VkRec *r, const ViewInput *v) {
 }
 
 void vk_neural_stop(void) {
-    retire();
+    retire_all();
     collect(UINT64_MAX);
     __atomic_store_n(&g_available, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_drawn, 0, __ATOMIC_RELAXED);
@@ -372,6 +386,6 @@ void vk_neural_stop(void) {
         vkDestroySampler(g_vk.dev, g.linear, NULL);
     }
     memset(&g, 0, sizeof g);
-    memset(&g_asked, 0, sizeof g_asked);
-    g_asked_ns = g_made_ns = g_off_ns = 0, g_refused = 0;
+    memset(g_slot, 0, sizeof g_slot);
+    g_off_ns = 0, g_refused = 0;
 }

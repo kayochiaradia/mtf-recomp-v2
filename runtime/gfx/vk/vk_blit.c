@@ -85,6 +85,9 @@ static const uint32_t BLIT_FS[] = {
     0x00000037, 0x000100fd, 0x00010038,
 };
 
+// The triangle that covers the viewport, for another pass of this back end (vk_stencil_clear.c). The caller destroys it.
+VkShaderModule vk_blit_triangle(void) { return vk_screen_shader(BLIT_VS, sizeof BLIT_VS); }
+
 // Only the replay thread records copies. Each submission owns its descriptor sets until its fence completes.
 static struct {
     VkDescriptorSetLayout bindings;

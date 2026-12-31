@@ -25,7 +25,7 @@ typedef struct {
     float scale, ox, oy;           // the last list's mapping: pixel = o + virtual * scale (UiList)
 } UiDevices;
 
-typedef enum { UI_USED_KEYBOARD, UI_USED_PAD } UiUsed;
+typedef enum { UI_USED_KEYBOARD, UI_USED_PAD, UI_USED_MOUSE } UiUsed;
 
 typedef struct {
     UiDevices last;
@@ -36,6 +36,8 @@ typedef struct {
     int started;
 } UiInput;
 
-void ui_input_reset(UiInput *in, const UiDevices *now);   // the menu opens: what is held already does nothing
+// The menu opens: what is held already does nothing, and says whose prompts come first (a controller whose buttons
+// opened it, else the keyboard: never the mouse, so the hint bar is there from the first frame).
+void ui_input_reset(UiInput *in, const UiDevices *now);
 // This frame's actions (at most cap) from what the devices hold now; returns how many.
 int ui_input_frame(UiInput *in, const UiMenu *m, const UiDevices *now, uint64_t now_ns, UiAct *out, int cap);
