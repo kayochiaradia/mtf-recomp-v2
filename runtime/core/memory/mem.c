@@ -83,7 +83,7 @@ static unsigned nshm_maps;
 //   moved meanwhile.
 // What is in doubt (a lent page, an unmapped page, past the heap, another region) is answered by the books
 // (mem_query), as before. --mem-check books: the books for every check, as before 2026-12-11. Measured (2026-12-11,
-// Academy clay court, 127 s profile of 6328e01): mem_guest_ok held 10333 of the process's 63461 busy samples (16 %):
+// Academy clay court, 127 s profile of 9cb7767): mem_guest_ok held 10333 of the process's 63461 busy samples (16 %):
 // 7511 in mem_query (4806 of them acquiring its lock) and 2794 in VirtualAlloc(MEM_COMMIT) of chunks already
 // committed, nearly all from svcWaitForAddress and svcSignalToAddress on the game's light events.
 enum { HEAP_PAGES = (8 * GiB) / PAGE, NPAGES = HEAP_PAGES + (64 * GiB) / PAGE, CHUNK_PAGES = CHUNK / PAGE };

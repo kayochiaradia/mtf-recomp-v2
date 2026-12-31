@@ -1,6 +1,6 @@
 # Hardware and launcher review
 
-Checked on 2026-12-17, v2 based on `05d5282`. The [other MTF repository](https://github.com/rafael-fj/mtf-recompiled/issues)
+Checked on 2026-12-17, v2 based on `05e3664`. The [other MTF repository](https://github.com/rafael-fj/mtf-recompiled/issues)
 had 23 open and 19 closed issues and 33 comments across those issues. The list excludes pull requests.
 The local source examined was MIT, `abdf720b1285003651f9c241af340116874a9d11`. Reports describe
 other binaries. Shared symptoms alone cannot establish a common cause.
@@ -90,7 +90,7 @@ RecompLauncher client, or a full Linux installation from a player dump.
 
 ## Packed colour copies
 
-2026-12-17, tree based on `05d5282`, Core i9-11900K. The synthetic 64 x 64 Vulkan replay with
+2026-12-17, tree based on `05e3664`, Core i9-11900K. The synthetic 64 x 64 Vulkan replay with
 `--vk-validation 1 --smaa high` originally passed its colour checks on Ubuntu 24.04 under WSL,
 but the validation layer rejected the R11G11B10F destination (VUID 02000). On llvmpipe, Mesa
 25.2.8, LLVM 20.1.2, Vulkan 1.4.318, the [filtered draw](../dev/reference/vk-backend.md#transfers-reports-and-events)

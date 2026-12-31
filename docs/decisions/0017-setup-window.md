@@ -30,7 +30,7 @@ and [Tcl/Tk terms](https://www.tcl-lang.org/software/tcltk/license.html).
 
 ## What was measured
 
-Windows x64, CPython 3.13.15, Tk 8.6.15, 2026-12-11, source baseline ec51188.
+Windows x64, CPython 3.13.15, Tk 8.6.15, 2026-12-11, source baseline c1cb313.
 On disk the two core DLLs, their two script directories and the tkinter extension total 8,273,095 bytes.
 This excludes the interpreter shared with the runner, TkDND, compression and fonts. Reading file
 sizes does not exercise the graphics device. The toolkit probe created and destroyed a hidden Win32 root.

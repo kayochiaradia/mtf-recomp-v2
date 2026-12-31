@@ -197,7 +197,7 @@ static void t_slots(Cpu *c) {
 
 // ---- present-slot-follow: slot-phase = follow on a made-up clock (frame-pipeline.md#pacing)
 
-// The console's rule as it was written before slot-phase existed (tree 3146598): fixed must give the same slot for
+// The console's rule as it was written before slot-phase existed (tree 69085c3): fixed must give the same slot for
 // every present, whatever follow's code does beside it.
 static uint64_t slot_before(NvnPace *p, uint64_t now, int interval) {
     if (!interval) return p->phase = now;

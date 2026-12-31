@@ -46,7 +46,7 @@ slices and truncated inputs. See the [court entry measurements](../../research/r
 
 The CPU unpacks the four pieces of a complete 64-byte GOB row together. Narrow rows and truncated storage
 use per-piece bounds checks. On an i9-11900K (Windows, RTX 5080, driver 621.47, 2026-12-10, base
-`0bc8170`), unpacking one synthetic 2560×1440 RGBA8 level into host memory took 3.83 ms before and
+`dadc17f`), unpacking one synthetic 2560×1440 RGBA8 level into host memory took 3.83 ms before and
 1.93 ms after (median of five batches of 20, with byte-for-byte checks). This measures texture conversion.
 
 This game's device has flags 0 (`docs/dev/game/rendering.md`): the Switch 2's order. Fact from nxnative
@@ -135,7 +135,7 @@ At court entry on 2026-12-19 (RTX 5080, i9-11900K), one step created 132 small d
 and 127 in Free Play. Binding took about 17 ms. Batching the Vulkan calls did not reduce that time.
 The median lead from announcement to use was 40-57 ms across the runs.
 
-What the reserve does in the game, same machine and day (driver 621.47, working tree on `05d5282`, 2560x1440):
+What the reserve does in the game, same machine and day (driver 621.47, working tree on `05e3664`, 2560x1440):
 the Tournament route ended with 195 hints, 195 bound, 195 taken and none made on demand (8.63 MiB peak
 reserve); two Free Play runs on grass ended with 201 and 191 hints, all bound and taken (8.45 and 8.07 MiB).
 A replay of 1,601 clay-court frames gave the same 100 pictures byte for byte as the build without the reserve
@@ -156,7 +156,7 @@ sleep between uploads and join at backend shutdown. Each lane requires at least 
 `--vk-tex-prefetch 1` (the default since 2026-12-11; `runtime/gfx/vk/vk_tex_prefetch.c`). Without it a texture's image is made and filled
 at the first draw that binds it: entering a court, one frame made about 500 MiB of images that way, although the game
 had built the court on its loader threads seconds before (plano-25 group B, 2026-12-11, i9-11900K, 64 GB, RTX 5080,
-NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court, main b0f9815: 496-525 MiB in one frame of
+NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court, main e698dd6: 496-525 MiB in one frame of
 480-630 ms, 375 ms of it recording with every `vk-astc` lane in `decode_block`, then 176-274 ms of GPU). With it:
 
 1. **Queued at the registration.** `nvnTexturePoolRegisterTexture` tells the back end every registration
@@ -201,7 +201,7 @@ memory changed, the writes seen, what was given up, the most held, the waits at 
 memory and the finalizes that waited.
 
 Why the helpers unswizzle BC too: `gfx-vk-prefetch-same` logs the CPU cost of one texture. Measured 2026-12-11 (i9-11900K, 64 GB,
-RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200; branch `tex-prefetch` on main 4a992d5, `avx2`, synthetic bytes): a 2048x2048 BC1 texture with
+RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200; branch `tex-prefetch` on main 258e943, `avx2`, synthetic bytes): a 2048x2048 BC1 texture with
 12 levels (2.67 MiB) took 0.48-0.51 ms to unswizzle and 0.09 ms to copy as it is; a 2048x2048 ASTC 6x5 texture (3.59
 MiB of blocks) took 17.8 ms to decode on one thread. Unswizzling on the replay thread costs about five times the copy
 that remains there. What the court frame gains in the game is not measured yet.
@@ -214,7 +214,7 @@ The GPU reads and writes block-linear textures directly and decodes ASTC and BC 
 
 - The same bytes are read; their order is undone on the CPU at upload, and an image the GPU writes is the texture
   from then on (`vk-backend.md#textures`), so nothing is written back in block-linear order.
-- In the practice route on 2026-12-10 (Windows 11, i9-11900K, RTX 5080, driver 621.47, base `0bc8170`),
+- In the practice route on 2026-12-10 (Windows 11, i9-11900K, RTX 5080, driver 621.47, base `dadc17f`),
   the serial decoder took 1,143 and 1,149 ms. Automatic decoding with eight lanes took 199 and 275 ms.
   Each run decoded the same 24.0 million texels. A separate run compared all 24,003,665 texels against serial
   output before upload and found zero differing bytes. These times cover decoding during the route.
@@ -269,7 +269,7 @@ proof in the game; not measured yet.
 
 - With `--vk-tex-prefetch 0`, GPUs without native ASTC support wait for CPU decoding at first use.
 - Measured 2026-12-11 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court,
-  piloted route, commit 6c3f112, one quiet pass, two valid runs a setting; a third round stopped early and is not
+  piloted route, commit 523f399, one quiet pass, two valid runs a setting; a third round stopped early and is not
   counted): the worst frame entering the court 586 and 539 ms with 0, 209 and 244 ms with 1; GPU memory held at the end
   2,249 and 2,232 MiB with 0, 2,616 and 2,680 MiB with 1 (about 18 % more: of about 1,690 images made ahead about 940
   were never drawn on this route); no device loss; match frames unchanged. The rule set before the pass (no frame after

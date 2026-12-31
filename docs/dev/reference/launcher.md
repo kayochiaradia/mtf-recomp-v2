@@ -196,7 +196,7 @@ does what the player asks.
 
 - **The game is a separate process.** Each start waits on a thread of its own with its own `Platform`, so the window
   stays live. It draws only when something changes: 0.000 s of processor time in 5 s beside a running game (measured
-  2026-12-22 on the owner's PC, i9-11900K, commit 45822aa with this work).
+  2026-12-22 on the owner's PC, i9-11900K, commit 329e9b9 with this work).
 - **Close the game** posts `WM_CLOSE` to the game's window, what its own X does, so it saves. Ending it by force is
   only offered after 10 s without an answer, and is no failure to tell.
 - **Closing the launcher's window while the game runs** hides it: the game lives in the launcher's job object

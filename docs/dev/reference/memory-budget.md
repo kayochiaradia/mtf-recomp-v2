@@ -132,7 +132,7 @@ not add a flagged frame.
 
 ### Measured
 
-2026-12-07, i9-11900K, 64 GB, RTX 5080 (discrete), NVIDIA 621.47, Windows 11 Pro, window 2560x1440, commit 8266fea
+2026-12-07, i9-11900K, 64 GB, RTX 5080 (discrete), NVIDIA 621.47, Windows 11 Pro, window 2560x1440, commit 28ef2f6
 plus the change measured. Three runs of each route, medians, what the system counts at the end of the run. "Before"
 is `--vk-mem-trim 0 --vk-pools-lazy 0` (the old paths), "after" the defaults (`vk-memory.md#lazy-import`,
 `vk-memory.md#giving-memory-back`).

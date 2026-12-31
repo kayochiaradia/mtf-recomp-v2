@@ -328,7 +328,7 @@ resolved buffer, offset, size or dynamic stride changed need rebinding. Consecut
 The default attribute buffer participates in the same comparison. The vertex counters compare the former
 number of single-slot calls with the actual Vulkan calls recorded.
 
-On 2026-12-14 (Windows 11, i9-11900K, RTX 5080, 621.47, Academy clay Free Play, working build on `6e86114`),
+On 2026-12-14 (Windows 11, i9-11900K, RTX 5080, 621.47, Academy clay Free Play, working build on `954ee9d`),
 one control and two changed runs used the player settings, split host reservations, 50 µs mutex polling,
 2560×1440 and the developer overlay. Wait tracing and mirror-ahead were off. In the changed 126 s runs,
 42.49 / 42.76 million vertex slot requests took 11.13 / 11.20 million Vulkan calls. Of 2.60 / 2.59 million
@@ -355,7 +355,7 @@ Each stage can reuse its last upload of the same shader's inline constants withi
 `graphics descriptors` line counts writes avoided and draws that reused a complete set.
 
 On the 2026-12-14 Academy clay Free Play route (Windows 11, i9-11900K, RTX 5080, driver 621.47, working build
-on `6e86114`, 2560×1440, 100% scene scale, developer overlay), a complete 126 s run avoided 21,647,083 of
+on `954ee9d`, 2560×1440, 100% scene scale, developer overlay), a complete 126 s run avoided 21,647,083 of
 75,778,743 graphics descriptor writes (28.6%) and reused the whole set for 237,408 draws. The renderer
 reported zero skipped graphics draws or compute dispatches. The 33 s match sample averaged 59.97 presented
 FPS, with 56.24 FPS at the reciprocal 99th-percentile interval. The benchmark did not isolate a descriptor-only
@@ -1029,7 +1029,7 @@ rewrites both with and without an actual change to the saved pose.
 
 **Which key is "the same object".** Measured with `tools/gfx/temporal_facts.py <census> --identity` on one
 120-frame match census (119 consecutive pairs, 61,181 solid scene draws whose Position reads c6, c7 or c13; recorded
-2026-12-12 on the owner's machine, base commit 9c9588c). Matched: the key exists in the previous frame of the same
+2026-12-12 on the owner's machine, base commit c2da22d). Matched: the key exists in the previous frame of the same
 view. Unique: no other draw in the frame has it. Plausible: the previous draw has the same program, vertex count and
 pass family (counted only where the key is unique in both frames).
 
@@ -1262,7 +1262,7 @@ driver's default, said in the log. Sharpening is off: this SDK has none (`#the-u
 `--selftest=gfx-vk-dlss-real` for the installed driver. `gfx-vk-dlss-warm` uses a fake NGX driver with a real
 Vulkan queue to test reuse, a changed depth convention, an unused camera, disabled prewarming and retry. The real probe prints a skip reason when the DLL is absent.
 `gfx-vk-view-replay` compares all seven original, copy and refused-DLSS frames byte for byte.
-On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe from the integration in `dd269aa` at 1920×1080 returned 1920×1080,
+On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe from the integration in `a967089` at 1920×1080 returned 1920×1080,
 1280×720, 1114×626, 960×540 and 640×360 in the above order. The December 11 shutdown stalled in driver telemetry. On December 17 the installed DLL
 completed starts, active court evaluations, multiple resolution changes and shutdown on the RTX 5080. The
 game now reserves its guest address range before optional GPU libraries initialise. Physical AMD, Intel,
@@ -1869,7 +1869,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
   look smeared along the court's depth axis next to the old project's picture. Open
   (`docs/dev/game/rendering.md#known-problems`).
 - Render conditions (`SetRenderEnable` by a counter) and samples-passed counts are not evaluated: every draw is drawn
-  and counters read 0. Evaluating them on the CPU was tried on 2026-12-08 (commit 44b2e56, taken out again): every
+  and counters read 0. Evaluating them on the CPU was tried on 2026-12-08 (commit ce49f6c, taken out again): every
   condition measured read a report the GPU had not done when the replay reached it, so no draw was turned off and the
   pictures of the three routes were the same (`docs/dev/game/rendering.md#the-pictures-phase-5c`). Deciding them
   needs the comparison made on the GPU (`VK_EXT_conditional_rendering` reading a word a copy or a dispatch writes

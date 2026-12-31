@@ -16,7 +16,7 @@ How can setup use its own visual design on a PC that cannot initialize a graphic
 | dream-soft-render 2.0.0 | MIT/Apache dual licence. Its egui 0.37 adapter measured 3.92 ms at 1280×720 on a synthetic text-heavy wizard. Its surface limit is 921,600 pixels. It refused 1280×800 and 3840×2160 in the same probe. |
 | Project CPU triangle painter with softbuffer 0.4.8 | The same 0.37 benchmark measured 2.20, 2.35 and 8.01 ms for raster alone at those sizes, best of 30 frames. Layout and tessellation took another 0.26–0.27 ms. The minimal native 0.38 window probe measured 2,994,176 bytes and reached its first presented frame in 28.4 ms. |
 
-The probe used Windows 11 x64, Core i9-11900K, RTX 5080, driver 32.0.16.2147, 2026-12-12, worktree based on 96a9ef5. The timing excludes presentation. The comparison uses fresh locked release builds of the interrupted prototype's size probes and benchmark with a sidebar, fourteen paragraphs, a progress bar and buttons. These sizes describe separate minimal programs.
+The probe used Windows 11 x64, Core i9-11900K, RTX 5080, driver 32.0.16.2147, 2026-12-12, worktree based on b8addc0. The timing excludes presentation. The comparison uses fresh locked release builds of the interrupted prototype's size probes and benchmark with a sidebar, fourteen paragraphs, a progress bar and buttons. These sizes describe separate minimal programs.
 
 ## Choice
 

@@ -1,6 +1,6 @@
 # Changes read in other projects on 2026-12-29
 
-What the reference clones gained since 2026-12-23, read on that day against this project's `712d584`.
+What the reference clones gained since 2026-12-23, read on that day against this project's `4810f2e`.
 
 | Project, commit, licence | What it does | Here |
 |---|---|---|

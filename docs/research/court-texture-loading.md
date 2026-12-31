@@ -27,7 +27,7 @@ No MTF o registro NVN escreve o descritor. O replay cria a imagem no primeiro us
 
 ### Quanto trabalho o jogo anuncia antes da pausa
 
-Em 10/12/2026, executei a rota `practice-vk.txt` com save vazio em Windows 11, i9-11900K e RTX 5080, driver 621.47. Usei uma cópia instrumentada da compilação baseada em `0bc8170`, com a decodificação ASTC paralela. O diagnóstico marcou o registro de cada descritor, as faixas do contador de bytes de cada upload e o instante da apresentação anterior ao pico. O cruzamento usou o serial do pool, o endereço do armazenamento, alvo, formato, dimensões, níveis e amostras. Para chaves registradas várias vezes usei o último registro anterior ao upload. O executável de teste do jogador fica livre dessas marcações.
+Em 10/12/2026, executei a rota `practice-vk.txt` com save vazio em Windows 11, i9-11900K e RTX 5080, driver 621.47. Usei uma cópia instrumentada da compilação baseada em `dadc17f`, com a decodificação ASTC paralela. O diagnóstico marcou o registro de cada descritor, as faixas do contador de bytes de cada upload e o instante da apresentação anterior ao pico. O cruzamento usou o serial do pool, o endereço do armazenamento, alvo, formato, dimensões, níveis e amostras. Para chaves registradas várias vezes usei o último registro anterior ao upload. O executável de teste do jogador fica livre dessas marcações.
 
 | Quadro 2030 da rota instrumentada | Uploads | MiB no formato de origem |
 |---|---:|---:|

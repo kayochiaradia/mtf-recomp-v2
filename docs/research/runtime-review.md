@@ -1,6 +1,6 @@
 # PC runtime review, 2026-12-17
 
-Working tree based on `05d5282`. This pass used local source comparisons, Clang static analysis on 244 Windows
+Working tree based on `05e3664`. This pass used local source comparisons, Clang static analysis on 244 Windows
 runtime C translation units, the project gate, disposable fixtures and the existing frame logs. Manual review
 focused on paths that could lose data, report success incorrectly or explain the court entry slowdown.
 There was no new live game run or paired v1/v2 benchmark. No source code was imported.
@@ -30,7 +30,7 @@ promote unfinished data. The service therefore stops the mount before destructiv
 ## Where the frame time goes
 
 Reanalysis of the [four earlier runs](window-and-input.md) on 2026-12-17, Windows 11, Core i9-11900K,
-RTX 5080 driver 621.47, tree based on `05d5282`, Free Play Academy clay, 2560 x 1440 SMAA High, warm caches.
+RTX 5080 driver 621.47, tree based on `05e3664`, Free Play Academy clay, 2560 x 1440 SMAA High, warm caches.
 Join the frame tables by frame number in the same court entry window. Each run had one frame with 97.71 MiB
 uploaded. The gaps below are the differences from the preceding frame for `shown_ms` and `present_ms`.
 The GPU and recording columns are the counters on the second frame. These timings overlap.
@@ -82,7 +82,7 @@ ordinary uniform buffers. MKW at the revision above also derives resource offset
 `runtime/gfx/nvn/host/gfx_shader_refl.c`. Here the Vulkan binder already fills the native table. The translator
 uses those same offsets and ordinary per-texture bindings. No source was copied.
 
-On 2026-12-17, base `05d5282`, Windows 11, i9-11900K and RTX 5080 driver 621.47, the 110 s tournament route
+On 2026-12-17, base `05e3664`, Windows 11, i9-11900K and RTX 5080 driver 621.47, the 110 s tournament route
 at 2560 x 1440 with SMAA High, validation enabled and low latency off recorded 3,055,308 graphics draws and
 11,735 compute dispatches. None were skipped. The log reported zero unusable shaders and zero validation
 messages. This checks execution. It does not compare audience pixels to the console.
@@ -177,7 +177,7 @@ the cause of that difference nor the console's choice of passes was established.
 ## Optional scene effects across modes
 
 Measured 2026-12-17 on Windows 11, Core i9-11900K, RTX 5080, NVIDIA 621.47, Vulkan 1.4.357,
-working tree based on `05d5282`, game 1.1.1 at 2560 x 1440. Compare the same 2,088 recorded practice
+working tree based on `05e3664`, game 1.1.1 at 2560 x 1440. Compare the same 2,088 recorded practice
 frames with both AA methods off as the baseline. Each row changes only the named settings. The SMAA
 preset in these comparisons is High. Count a pixel once if any RGB channel differs on the replay PNG.
 These are differences from the baseline, with no score for quality or speed implied. Capture replay
@@ -219,7 +219,7 @@ were not assessed by this comparison.
 
 ## Graphics menu and temporal resolution
 
-2026-12-17, working tree over `05d5282`. The comparisons below informed the organisation and naming.
+2026-12-17, working tree over `05e3664`. The comparisons below informed the organisation and naming.
 Only behaviour and interface structure were compared. The adapters and UI changes use the v2 interfaces.
 
 | Project and licence at the inspected revision | Observation |

@@ -83,7 +83,7 @@ its name, with only `System32` on `PATH`:
 "<package>/MTF-Setup.exe" --prepare --install "<folder>" --game <copy>
 ```
 
-Measured 2026-12-22 (i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, the uncommitted tree on 45822aa): the steps
+Measured 2026-12-22 (i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, the uncommitted tree on 329e9b9): the steps
 took 927 s in all (compiling 59 s, reading and translating the shaders 455 s, packing 56 s, the graphics pipelines
 304 s) and the installation holds 1,418 MiB. The sum is of the finished steps of three starts: two faults of the package
 found on the way (the compiler's `.cfg` files, `tools/survey`) stopped it twice, and it resumed where it was. Both are

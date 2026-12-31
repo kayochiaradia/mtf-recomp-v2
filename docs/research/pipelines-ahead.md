@@ -92,13 +92,13 @@ exit and so ended the run on one of the back end's own threads (`vk-backend.md#t
   bindings included; its `docs/performance.md` asks every "this did not change, skip it" to come with a check mode that
   runs both paths and compares them.
 
-Tried on 2026-12-08 as commit 86863e6 (`--vk-dyn-diff`, reverted on 2026-12-10): the calls made only when the
+Tried on 2026-12-08 as commit 0cb1d66 (`--vk-dyn-diff`, reverted on 2026-12-10): the calls made only when the
 command buffer does not hold the value, the record emptied at each recording, the pipeline bind and the vertex buffers
 included, and a check mode that compared both paths field by field (it found no stale value over the practice,
 tournament and adventure routes, and caught a comparison broken on purpose). It left out 87.2 % of the state calls on
 the practice court and 90.8-91.0 % on the tournament. The replay thread's CPU time a draw on the practice court,
 off-screen, six interleaved pairs on 2026-12-10 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, the tree of
-86863e6): off 4.93, 4.93, 5.03, 4.69, 4.85, 4.94 µs; on 4.52, 4.47, 4.38, 4.48, 4.43, 4.72 µs (means 4.90 and 4.50,
+0cb1d66): off 4.93, 4.93, 5.03, 4.69, 4.85, 4.94 µs; on 4.52, 4.47, 4.38, 4.48, 4.43, 4.72 µs (means 4.90 and 4.50,
 lower in every pair); the replay's record time a frame, median, 6.99-7.54 ms off and 6.17-6.79 ms on. The rule set
 before these runs (lower in every pair, a pooled gain of 2.5 % or more, no run of one side inside the other's range)
 failed on its third part by one run (4.72 on against 4.69 off), and the mean frame time was 17.2-17.7 ms on both sides:
@@ -116,7 +116,7 @@ time a draw could show in the frame time.
 
 Tried on 2026-12-08 and 12-09 as a change that was never merged (`--vk-banks-lazy`): bank 0 built only for the stages
 whose bindings read it, once a draw. The replay thread's CPU time a draw on the practice court, off-screen, six
-interleaved runs a side (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, the tree of 86863e6 with the change): off
+interleaved runs a side (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, the tree of 0cb1d66 with the change): off
 4.54, 4.71, 4.50, 4.45, 4.62, 4.71 µs; on 4.47, 4.45, 4.42, 4.42, 4.29, 4.40 µs (means 4.59 and 4.41, lower in every
 pair). The rule set before the last three pairs asked for that, a pooled gain of 2.5 % or more, and no run of one
 side inside the other's range; the sides overlapped (4.45 off, 4.47 on), and the gain (0.18 µs a draw, about 0.2 ms of
@@ -149,7 +149,7 @@ stay behind an option); the lookups stay as they were.
   draw builds again only the bindings whose inputs changed, and the fragment stage's set kept apart (`TOTK_FRAGSKIP`).
 
 Plano-8's rule for this one: first count how many graphics draws have the same inputs as the draw before them, and do
-it only at 15 % or more. A build of the tree of 2f86fb2 with the state change of the next commit and a counter (not
+it only at 15 % or more. A build of the tree of 0426c27 with the state change of the next commit and a counter (not
 committed) compared each graphics draw's descriptor writes with the previous graphics draw's in the same job: the same
 set layout, the same bindings, the back end's own banks by their bytes (so a bank equal to the one before counts as
 equal wherever the arena put it), the game's buffers by buffer, offset and range, textures and images by view and

@@ -78,7 +78,7 @@ at its address. [Microsoft Learn, VirtualQuery](https://learn.microsoft.com/en-u
 and [MEMORY_BASIC_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-memory_basic_information).
 
 **The piece's size.** Measured 2026-12-12 on the i9-11900K, Windows 11 (build 26200), branch `run-break` on
-`a1bd412`, standalone programs built on `plat_win32_mem.c`, no game: the whole guest space (139 GiB: alias, heap,
+`dd29d4b`, standalone programs built on `plat_win32_mem.c`, no game: the whole guest space (139 GiB: alias, heap,
 stack, kernel, map, host functions, modules) reserved with `MEM_WRITE_WATCH`. The walk is the median of 16 queries
 at the first page of a piece inside a 2 GiB run committed 2 MiB at a time, every page written. Exit is from
 `CreateProcess` to the process's end after `TerminateProcess`, median of 5 rotated passes (minimum-maximum), with no
@@ -173,7 +173,7 @@ this way (21 calls on the boot to the NRO capture).
 The default run log records the first SVC and the end-of-run call count. Use `--trace-svc 1` to see each successful
 physical map or unmap with the alias MiB mapped at that call. Pool-limit and overlapping-stack-map failures keep
 their detail in either mode. On the Free Play court load (2026-12-11, i9-11900K, Windows 11, RTX 5080, driver 621.47,
-`cd08c61`), the previous default flushed 10,243 successful map lines between 77.0 and 80.08 s in final-4. This is a
+`7666d10`), the previous default flushed 10,243 successful map lines between 77.0 and 80.08 s in final-4. This is a
 count of log writes. The effect on loading time still needs a paired run.
 
 The commits these maps cause, measured 2026-12-12 on the same machine and route (branch `sched-convoy`, a temporary
@@ -268,10 +268,10 @@ system call:
 - everything else (a lent page, an unmapped page, past the heap, the stack and map regions, shared and transfer
   views) asks the books under their lock, as `--mem-check books` does for every check.
 
-Measured before the change (2026-12-11, i9-11900K, Academy clay court, 127 s profile of 6328e01): `mem_guest_ok` held
+Measured before the change (2026-12-11, i9-11900K, Academy clay court, 127 s profile of 9cb7767): `mem_guest_ok` held
 10,333 of the process's 63,461 busy samples (16 %): 7,511 in `mem_query` (4,806 acquiring its lock) and 2,794 in
 `VirtualAlloc(MEM_COMMIT)` of chunks already committed, nearly all from the light events of the main thread and the
-six workers. After it (the same court, 3 runs each way alternated against 6328e01): the process's CPU over the 127 s
+six workers. After it (the same court, 3 runs each way alternated against 9cb7767): the process's CPU over the 127 s
 run 120.2 s instead of 167.9 (medians), the main thread's kernel time 12.8 s instead of 20.8, the six workers' 8.6 s
 instead of 17.7, 60 fps both ways. The replay thread's mirror refresh got cheaper too (0.49 ms a job instead of 0.82,
 the same scans): its `GetWriteWatch` calls had waited on the same address space as those system calls.

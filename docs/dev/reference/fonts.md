@@ -354,7 +354,7 @@ Nintendo controllers connect to the console, and the icons are always Nintendo's
 
 ## Measurements
 
-i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-fonts` on main 8266fea; `avx2`.
+i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-fonts` on main 28ef2f6; `avx2`.
 
 | Date | Run | Result |
 |---|---|---|
@@ -363,7 +363,7 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
 | 2026-12-08 | null graphics, pt-BR, gamepads on, no controller connected | the start's controllers known after a 0.56 s wait; keyboard icons; the boot went on (644 presents in 12 s) |
 | 2026-12-08 | Vulkan, windowed, pt-BR, `routes/main-menu.txt` on a save with the tutorial done, `--gamepads 0` | the title screen's "Aperte L + R" with our L and R icons (`nintendo`); with `--button-glyphs playstation` L1 and R1; with `keyboard` the Q and O key caps. Screenshots under `build/screens-fonts-v1`, `-v3`, `-v4` (not in git: they show the game) |
 | 2026-12-08 | Vulkan, the same with the five first-visit cards closed, `--button-glyphs playstation`, 63 s | the clean main menu at 57.8 fps; neither the cards nor the main menu show a button prompt |
-| 2026-12-23 | on 46e6ec7 with this change; Vulkan, 3840x2160 pictures, pt-BR, `--gamepads 0`, a pad script that connects during the run: the title screen, and the beginner tutorial's court | "Aperte Q + O" becomes "Aperte L + R" when the pad connects, the keys again after a key, L + R after the stick; "Tab/Esc Terminar" becomes "-/+ Terminar". Every frame around the pad's connection saved (21 and 19 frames): the prompt is in each, none blank |
+| 2026-12-23 | on 8eefac9 with this change; Vulkan, 3840x2160 pictures, pt-BR, `--gamepads 0`, a pad script that connects during the run: the title screen, and the beginner tutorial's court | "Aperte Q + O" becomes "Aperte L + R" when the pad connects, the keys again after a key, L + R after the stick; "Tab/Esc Terminar" becomes "-/+ Terminar". Every frame around the pad's connection saved (21 and 19 frames): the prompt is in each, none blank |
 
 ## Options
 

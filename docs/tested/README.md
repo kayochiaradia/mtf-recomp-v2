@@ -18,10 +18,10 @@ builds the project had then (`avx2` and `noavx2`); since that day it builds one,
 | 2026-12-07 | same | same | same | the route with `--vk-pools copy` (the fallback for drivers without host import) | right; the court at 50.4 fps (`vk-memory.md`) |
 | 2026-12-08 to 12-10 | same | RTX 5080, NVIDIA 621.47 | same | plano-8 batch A: the self-tests `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-pipe-keys`, `gfx-vk-prewarm`; the practice, tournament and adventure routes with each new switch off and on (`vk-pipelines.md#made-ahead`); the boot capture replayed with each switch off and on; the practice route under `--vk-validation 1` | pass; 0 validation messages; the replay's pictures the same with every switch value. AMD, Intel and integrated GPUs, and Linux: not tested for these changes |
 | 2026-12-10 | same | none needed (made-up capabilities) and RTX 5080, NVIDIA 621.47 | same | plano-20 batch 2 (`vk-caps.md`): self-test `gfx-vk-caps` (39 checks, both CPU variants), `tests/test_sm86_needs.py`, the whole gate incl. `gfx-vk-replay` under the validation layer (the default vertex binding stays 16 here; storage-image rows both yes) | pass. No game run; AMD, Intel, integrated GPUs and Linux: not tested for these changes (the uniform-range log, a 16-binding device and a real driver's answers need the hardware) |
-| 2026-12-10 | same | RTX 5080, NVIDIA 621.47 | same | the court's dark patch (base `b487994` with this change, `vk-caps.md#viewport-limits`): Free Play's walk-on with Mario, every frame 5000-5900 shot at 2560x1440, before (run r4), with the pushed correction (r6) and with `--vk-viewport-fix 0` (r7); the self-tests `gfx-vk-spirv`, `gfx-vk-viewport-fix` (also under `--vk-validation 1`); the position rewrite on the 7,016 vertex, geometry and tessellation evaluation translations, each result through `spirv-val --target-env vulkan1.3` (Vulkan SDK 1.4.363); the gate, both variants | share of dark court pixels on the 17 frames after the walk-on's camera cut: 68-71 % in r4 and r7, 6-12 % in r6; r6 logs no viewport kept inside the limits, 0 pipelines failed; `gfx-vk-viewport-fix` fails with the correction forced off and passes with it, 0 validation messages; 7,015 variants valid, 1 refused (the fan-out geometry program, which has its own correction); the gate passed (142 self-tests in each variant, 0 failed). AMD, Intel and integrated GPUs, and Linux: not tested for this change |
+| 2026-12-10 | same | RTX 5080, NVIDIA 621.47 | same | the court's dark patch (base `1d21dee` with this change, `vk-caps.md#viewport-limits`): Free Play's walk-on with Mario, every frame 5000-5900 shot at 2560x1440, before (run r4), with the pushed correction (r6) and with `--vk-viewport-fix 0` (r7); the self-tests `gfx-vk-spirv`, `gfx-vk-viewport-fix` (also under `--vk-validation 1`); the position rewrite on the 7,016 vertex, geometry and tessellation evaluation translations, each result through `spirv-val --target-env vulkan1.3` (Vulkan SDK 1.4.363); the gate, both variants | share of dark court pixels on the 17 frames after the walk-on's camera cut: 68-71 % in r4 and r7, 6-12 % in r6; r6 logs no viewport kept inside the limits, 0 pipelines failed; `gfx-vk-viewport-fix` fails with the correction forced off and passes with it, 0 validation messages; 7,015 variants valid, 1 refused (the fan-out geometry program, which has its own correction); the gate passed (142 self-tests in each variant, 0 failed). AMD, Intel and integrated GPUs, and Linux: not tested for this change |
 | 2026-12-07 | same, WSL 2 (kernel 6.18.33.2) | llvmpipe (Mesa 25.2.8, LLVM 20.1.2), Vulkan 1.4.318, software | Ubuntu 24.04, clang 18.1.3 | the Linux build, both variants (143 objects each, no warnings; libvpx the distribution's, `build.md`); every self-test (64 each, 0 failed), run again on the final tree, `gfx-vk-*` on llvmpipe (pools read in place: Linux has no write tracking) | pass; `--vk-pools copy` stops with its advice, as designed |
 
-On 2026-12-10 (same Windows PC and driver, base `0bc8170`), the launcher resumed the playable Adventure prologue
+On 2026-12-10 (same Windows PC and driver, base `dadc17f`), the launcher resumed the playable Adventure prologue
 from a local save copy. PLUS opened the return-to-menu dialog. Before the formatted-blit fix the background was red
 and blue. After it, the court, trees and player remained visible through the blur for the rest of the run.
 The Vulkan replay test also reads back the packed colour channels after the conversion.
@@ -119,7 +119,7 @@ else. Self-tests on every change (both variants, the gate); `input-rumble`, `inp
 | Run | Build | Input | Result |
 |---|---|---|---|
 | R1 | V1, V2 and V4 (before the V2 commit) | the route `main-menu-vk.txt` as player 2's pad script, the DualSense chosen as player 1 (`--player1`), `--seconds 85` | `hid: npad No1: DualSense`, `npad No2: Pro Controller (script)`; RenHDrum took the DualSense 0.03 s after it connected (`renhdrum: on (dualsense usb)`, its audio stream opened on the first attempt, 4 channels at 48 kHz) and the log said `RenHDrum plays player 1's DualSense`; 30,184 vibration values played to it in 85 s; at the end `RenHDrum lets ... go` and `input: 1 gamepad closed at exit, 59 ms after the stop was asked`. Whether the vibration felt right was not checked (nobody held the controller) |
-| R2 | 5ff41df (run on the working tree that became that commit), 2026-12-10 | the DualSense by Bluetooth this time (`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 85, wireless) chosen as player 1, a pad script as player 2 opening the menu on the title screen: Controls, HD rumble off, on again 6 s later, then the HD rumble settings page | `renhdrum: on (dualsense bluetooth)` at the start (37 haptics reports a second, 0 failed); off: `cfg: hd-rumble = 0 (menu)` and `RenHDrum lets DualSense ... go: it rumbles plainly` 6 ms later, the tab's HD rumble settings row hidden; on: RenHDrum took it again 1.6 ms after the change, 37 reports a second, 0 failed; the page showed "DualSense (Bluetooth): HD rumble", in use DualSense (Bluetooth), HD Haptics+ at 100 %; 22,022 vibration values played, the controller closed at exit 21 ms after the stop. Felt by nobody |
+| R2 | 8f17b50 (run on the working tree that became that commit), 2026-12-10 | the DualSense by Bluetooth this time (`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 85, wireless) chosen as player 1, a pad script as player 2 opening the menu on the title screen: Controls, HD rumble off, on again 6 s later, then the HD rumble settings page | `renhdrum: on (dualsense bluetooth)` at the start (37 haptics reports a second, 0 failed); off: `cfg: hd-rumble = 0 (menu)` and `RenHDrum lets DualSense ... go: it rumbles plainly` 6 ms later, the tab's HD rumble settings row hidden; on: RenHDrum took it again 1.6 ms after the change, 37 reports a second, 0 failed; the page showed "DualSense (Bluetooth): HD rumble", in use DualSense (Bluetooth), HD Haptics+ at 100 %; 22,022 vibration values played, the controller closed at exit 21 ms after the stop. Felt by nobody |
 
 Owed to the owner: the same switch in a match, holding the DualSense: off, a hit felt as plain rumble; on again, a hit
 felt as the fine buzz.
@@ -132,19 +132,19 @@ owner's desktop; SDL 3.4.22's source says a controller cannot appear twice (`../
 ### The controller applet
 
 plano-14 C1, 2026-12-10: the same PC (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200), `avx2`, `--gpu
-vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial; the runtime of 5ff41df (the runs
-were made on the working tree that became that commit, the first one before 1b2a146's fix). Self-tests
+vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial; the runtime of 8f17b50 (the runs
+were made on the working tree that became that commit, the first one before 54a34c2's fix). Self-tests
 `applet-library`, `applet-controller` (five scenarios through the IPC, without the SDK's front: the front's own read
 of the shared memory is covered by the game runs only), `ui-applet-screen`, `input-hid-service` (the npad condition).
 
 | Run | Route | Result |
 |---|---|---|
-| C1a | `routes/controller-applet-confirm-vk.txt`, before the hold-type fix (1b2a146) | 5.0 s after the controller went away the game called `nn::hid::ShowControllerSupport` and ended, exit 75 (2202-0710), before any request to the applet: the hold type was not in the shared memory (`../dev/symptoms.md`) |
+| C1a | `routes/controller-applet-confirm-vk.txt`, before the hold-type fix (54a34c2) | 5.0 s after the controller went away the game called `nn::hid::ShowControllerSupport` and ended, exit 75 (2202-0710), before any request to the applet: the hold type was not in the shared memory (`../dev/symptoms.md`) |
 | C1b | the same, with the fix | the game asked for 1 to 1 players (single mode), take over on, styles 0x1f, no explain text, 5.0 s after the controller went away; the Controllers screen showed one card ("Press a button on a controller to join"); the press at 118 s filled it ("Switch Pro Controller", the bar lit, "Everyone in"); A at 121 s: `confirmed: 1 player, the first on npad 0`, focus back to 1, and the match went on (the replay, then Mario's serve). 712 frames of the screen drawn |
 | C1c | `routes/controller-applet-cancel-vk.txt` | the same request; B at 121 s: `canceled: 1 player, the first on npad 0` (result 2), focus back to 1, and the match went on (the replay, then Mario's serve) |
 | C1d | `routes/controller-applet-close-vk.txt` | the window closed at 114 s while the applet waited: message 4 reached the game, which answered it (UnlockExit) after 2 ms from its other thread; exit 0 6 ms after the close, no watchdog |
 
-Integration on 2026-12-10 (236ebf6, same Windows PC, launcher with the confirm route, windowed Vulkan, FPS monitor
+Integration on 2026-12-10 (bf1b0bf, same Windows PC, launcher with the confirm route, windowed Vulkan, FPS monitor
 enabled, isolated save and settings): the scripted disconnect at 104 s opened controller support at 109.25 s.
 The reconnected controller confirmed player 1 at 121.39 s. The UI drew 712 applet frames, the game resumed and
 exited normally at the time limit. The runtime loaded all six rebuilt fonts from the launcher's build folder.
@@ -161,7 +161,7 @@ joining by its own press (the runs used the pad script's controller, turned off 
 
 ### SDL3 with libusb (plano-14 C2)
 
-2026-12-10, the same PC and driver, `avx2`, `--gpu vulkan`, windowed; the runtime of c6cceba with the C2 build
+2026-12-10, the same PC and driver, `avx2`, `--gpu vulkan`, windowed; the runtime of 403b241 with the C2 build
 (`SDL3.dll` built by `tools/build/deps.py` from SDL 3.4.22's source with libusb 1.0.29 loaded at run time; committed
 with these rows). The owner's DualSense by Bluetooth, nothing else. No Switch 2 controller is on the PC: SDL's Switch
 2 driver did not read a device in any run.
@@ -216,7 +216,7 @@ Per family:
 ## Fonts
 
 The project's own font set and button icons (decision 0011, `docs/dev/reference/fonts.md`), branch `own-fonts` on main
-8266fea, `avx2`, on the test PC above (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200). No gamepad was
+28ef2f6, `avx2`, on the test PC above (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200). No gamepad was
 connected in any run: `button-glyphs=auto` was seen choosing the keyboard and, on 2026-12-23, changing during the run
 between the keyboard and the scripted Pro Controller; the other families were forced with the option.
 
@@ -252,7 +252,7 @@ Restore tab, the menu's own rows) and the game's pause while the menu is open.
 ## Tournament pool lifetime
 
 Windows 11 Pro 10.0.26200, Core i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Vulkan 1.4.357, 2026-12-10.
-Local changes on `11a4b69`, Windows AVX2 build. Each 290 s run started with its own copy of the same tournament
+Local changes on `8f1eb9b`, Windows AVX2 build. Each 290 s run started with its own copy of the same tournament
 save, settings directory and warm pipeline cache. The same timed controller inputs loaded the court twice and
 returned to the main menu each time. Captures covered both matches at 2560 × 1440. The end-of-run memory report
 was taken in the menu before shutdown. Frame intervals come from `shown_ms` during play at 105–122 s and 225–242 s.
@@ -311,7 +311,7 @@ The next launch read all three from the isolated settings file and the composite
 
 | Date | Machine | System | What ran | Result |
 |---|---|---|---|---|
-| 2026-12-12 | i9-11900K, 64 GB | Windows 11 Pro 10.0.26200, llvm-mingw clang | self-tests `network-nifm` (46 checks), `network-ntc` (12), `network-sockets` (58), `network-descriptors` (127, TCP and UDP over real loopback sockets), `network-resolver` (16), `network-ssl` (26); the whole gate (203 tests, 209,918 checks, 0 failed), tree dbe3508 plus the docs | pass |
+| 2026-12-12 | i9-11900K, 64 GB | Windows 11 Pro 10.0.26200, llvm-mingw clang | self-tests `network-nifm` (46 checks), `network-ntc` (12), `network-sockets` (58), `network-descriptors` (127, TCP and UDP over real loopback sockets), `network-resolver` (16), `network-ssl` (26); the whole gate (203 tests, 209,918 checks, 0 failed), tree ecffabc plus the docs | pass |
 | 2026-12-12 | same, WSL 2 | Ubuntu 24.04, clang 18.1.3 | `plat_linux_socket.c` compiled with `-Wall -Wextra` (no warning); the services and `test_network.c` syntax-checked for Linux; a scratch program (not kept) over `plat_socket.h`: UDP datagram on loopback, EAGAIN, off-link send and connect refused with 101, EADDRINUSE, ENOPROTOOPT | pass. The Linux self-test build (`network-*` inside the whole runtime) was **not run**: that WSL has no numpy and no skia-pathops (`build.md#known-problems`). The game's online menu was not opened on either system |
 
 ## Not tested

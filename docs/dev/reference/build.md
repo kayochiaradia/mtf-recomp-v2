@@ -386,9 +386,9 @@ Phase 5a3 (2026-12-07, the video decoders and libvpx added): the gate passed wit
 in each Windows variant; the self-tests on Linux (the same WSL, the distribution's libvpx 1.14.0), cold, both
 variants: 116 objects each, 3.4 s and 3.2 s, 59 tests passed in each.
 
-Installer stage I1 (2026-12-11, the same machine, from commit `6ba9de8` with the stage's changes not committed yet;
+Installer stage I1 (2026-12-11, the same machine, from commit `ea93ac0` with the stage's changes not committed yet;
 `avx2`, the game with the NRO lifted, the libraries already built): the runtime kit and the link through it against
-the link from objects of `6ba9de8`'s `build.py`, on the same tree (`build/logs` of the stage are not kept):
+the link from objects of `ea93ac0`'s `build.py`, on the same tree (`build/logs` of the stage are not kept):
 
 | Step | Objects linked (before) | The kit (after) |
 |---|---|---|
@@ -528,7 +528,7 @@ installation the folder options, `gpu` and `vk-translate` take the installation'
   own fonts: on 2026-12-11 `build/fonts` was made on Windows and copied too, and the copy's `build_fonts.py` replaced
   by a `main` that does nothing. There, then, `mem-account` (`test_account.c:43`, as `loader.md` notes) and
   `ui-golden` (`test_ui.c:82`; that build has no logo, numpy being missing; the cause not looked into) failed on
-  `b0f9815` as well.
+  `e698dd6` as well.
 - The Linux target links the runtime and the self-tests only; the game's generated C is not built for Linux yet
   (installer stage I1b). So Linux has a runtime kit and a link-only mode proved with a stand-in game,
   but no game program: what the game's C needs on Linux (its compile flags there, the boot) is untried. A Linux kit

@@ -144,7 +144,7 @@ which relocates and links every module, resolves imports by name in load order (
 
 Measured (plano-19 M2): i9-11900K, 63.8 GiB, Windows 11 26200, NVIDIA driver as of 10/12/2026, main menu after 45 s,
 `--gpu vulkan --audio null`, own copy of a save, three runs of each build interleaved on 10/12/2026 21:2x-21:5x, base
-commit cc63e76 against the same plus this change. The end-of-run account's "unclaimed private allocation" row for
+commit 8a08f35 against the same plus this change. The end-of-run account's "unclaimed private allocation" row for
 the table went from 158.0 committed / 158.0 in RAM (all three runs) to 48.9 committed / 25.1 in RAM (the table is main
 + sdk, 30.4 MiB with their data, plus the NRO's code, 19 MiB). Private working set 952.0, 892.0, 953.1 MiB before
 (median 952.0), 766.9, 818.9, 818.0 after (median 818.0): -134 MiB. Private commit 2195.8, 2145.6, 2198.3 before

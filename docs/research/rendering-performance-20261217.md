@@ -1,6 +1,6 @@
 # Court rendering, shader compilation and GPU work
 
-Local source review and measurements on 2026-12-17. Base `05d528258163be66a91504b0d1f0e0c79251ef91`
+Local source review and measurements on 2026-12-17. Base `05e36647cdca74084f57a71d6e9681a749d280ea`
 plus the working tree on Windows 11, Core i9-11900K, GeForce RTX 5080, NVIDIA 621.47, Vulkan 1.4.357.
 The results below distinguish an observed play session, scripted game runs and deterministic command replay.
 All game material and derived captures stay local in `build/`.

@@ -27,7 +27,7 @@ The test machine listed only the keyboard. Pad edge and reconnect tests use simu
 
 ## Windows comparison
 
-2026-12-17, working tree on `05d5282`, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47.
+2026-12-17, working tree on `05e3664`, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47.
 Free Play, Academy clay, 2560 x 1440, SMAA High, FIFO, 164.55 Hz, automatic low latency.
 Two pairs of sequential 126 s runs with the same scripted input, copied save, config and warm cache,
 physical pad polling disabled. All had the Windows owner thread. The second pair reversed the order

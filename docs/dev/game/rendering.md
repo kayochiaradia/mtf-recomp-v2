@@ -188,7 +188,7 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
   per-patch generic to the evaluation program (`sm86-translator.md#attributes`).
 - Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times; this
   back end draws every draw and reads counters as 0 (`vk-backend.md#known-problems`). With real counts (tried on
-  2026-12-08, commit 44b2e56, taken out again) the practice route made 722,781 samples-passed reports and 74,544
+  2026-12-08, commit ce49f6c, taken out again) the practice route made 722,781 samples-passed reports and 74,544
   conditions in 97 s, and every condition read a report the GPU had not done yet, so 0 draws were turned off and the
   pictures were the same. nxnative's notes for this game say a rally looks the same with them off.
 - 378 distinct shaders and 324 pipelines on the whole route; GPU work 0.5-2 ms a frame (`vk-present.md#measured`).
@@ -222,7 +222,7 @@ keeps no wear. Both maps staying uniform through a match is therefore the game's
 Footprint decals are another system: the step handler adds one only on two court ids (the Stadium's clay is one), so
 clay shows them and grass does not.
 
-Measured 2026-12-11 at ab0c871 (i9-11900K, RTX 5080, driver 621.47), Free Play on the Stadium, the player run left
+Measured 2026-12-11 at ff1d6a6 (i9-11900K, RTX 5080, driver 621.47), Free Play on the Stadium, the player run left
 and right for 20 points: with `--fnprof 1`, on grass the squeeze job ran every frame (3,345 times), the step handler
 60 times, the footprint adder 0 times; on clay the adder ran 80 times and the footprint draw 1,969 times. A frame
 traced with `--vk-trace` on each: 9 decal draws on clay, none on grass, both grass maps at their clear colours.
@@ -243,7 +243,7 @@ present in the rendered images before display, in a run using the game's composi
 apply to this transition; other cuts and display-side effects were not measured.
 
 On 2026-12-11 the Windows 11 i9-11900K / RTX 5080 PC (NVIDIA 621.47) ran the 1.1.1 tournament serve route
-offscreen with the AVX2 runtime of `bb286ac` and the pipeline list of `67fe53c`. At frame 5,500 the player was
+offscreen with the AVX2 runtime of `0a208e5` and the pipeline list of `0aadf86`. At frame 5,500 the player was
 waiting to serve. Both runs below used the handheld profile with automatic scene scale. Only `output-lines` changed.
 The same 2560×1440 window allocation served two different pictures.
 
@@ -294,7 +294,7 @@ inside the replay. Timing the first frame of the cut requires consecutive observ
 
 ### Doubles framing and the first window read
 
-Measured on 2026-12-11 with 1.1.1, Windows 11, i9-11900K and RTX 5080, driver 621.47, using `62e2bf5` with
+Measured on 2026-12-11 with 1.1.1, Windows 11, i9-11900K and RTX 5080, driver 621.47, using `469da53` with
 the frame-trace changes described here. Run `--pad-script docs/dev/game/routes/doubles-serve-vk.txt` on a copy
 of a save past the tutorial, with `--output-lines game --scene-scale game` (measured as `--game-scene-scale 1`,
 its old name). Repeat with `--console-mode docked`
@@ -367,7 +367,7 @@ column definitions and synthetic checks are in [Temporal census](../reference/vk
 
 ### Free Play grass match
 
-On 2026-12-12 at `03f0400`, frames 6,300 through 6,419, 2560x1440, RTX 5080 (CPU and driver
+On 2026-12-12 at `716e8a3`, frames 6,300 through 6,419, 2560x1440, RTX 5080 (CPU and driver
 unrecorded for this capture), the 120 presents contain 173,293 draw commands. The report produces 39
 families by attachment format and extent. Summed by pass kind, their vertex Position counts are
 
@@ -405,7 +405,7 @@ geometry on 21,754. Of the unknown draws, 61,971 declare c7. All 76,943 depth-at
 have c7 bound (288 to 5,568 bytes). The largest recorded c5, c6 and c13 ranges among these draws
 are 1,024, 256 and 256 bytes respectively. Across all draws, zero recorded VS ranges exceed 8 KiB.
 The writer computed the masks before attempting the snapshots. This proves zero position failures from the copy limit. The old rows record no analysis reason, so they cannot distinguish
-skinning, calls, branches or other causes. The second capture at `c59cc3a` recorded reasons.
+skinning, calls, branches or other causes. The second capture at `d3d96bc` recorded reasons.
 
 The same grass route and 120-frame interval produced 193,861 draws in the second capture. The path-exact
 analysis resolved 100,002. Of the 93,859 unknowns, 86,074 stopped at a branch, 5,289 at a loop and 2,496
@@ -413,7 +413,7 @@ at a resource. About 77% of unknown draws declared c7. These counts describe the
 The TSV stores shader keys and interface masks. Repeating the route with possible inputs enabled in the
 census is needed to measure live coverage and compare matched pictures.
 
-On 2026-12-12 a CPU-only Windows scan (worktree based on `c59cc3a`) covered the two configured shader packs,
+On 2026-12-12 a CPU-only Windows scan (worktree based on `d3d96bc`) covered the two configured shader packs,
 using runtime search order and counting each vertex key once. All 6,915 distinct vertex programs had resolved
 possible inputs, across 27 bank masks. Of these, 2,835 also had exact masks. Their possible and exact bank, attribute
 and built-in masks agreed in all 2,835 cases. The three largest groups were c5+c6 (2,552 programs), c8+c9+c10
@@ -422,7 +422,7 @@ Live draw-weighted coverage with the new recorder still needs the repeated route
 
 ### Court camera block
 
-On 2026-12-12 the third grass Free Play census (`a54b1e7`, frames 6300–6419, Windows x86-64-v3,
+On 2026-12-12 the third grass Free Play census (`84ffc1f`, frames 6300–6419, Windows x86-64-v3,
 GeForce RTX 5080, NVIDIA 621.47, 2560×1440) recorded 120 presented frames. Follow the compositor to its
 scene depth attachment, select the first depth-testing, depth-writing vertex draw whose position reads
 `c5=0..64`, and resolve same-frame bank references. In every frame the *first* scene-depth writer used c13

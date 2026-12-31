@@ -96,7 +96,7 @@ the loose files serve any key a pack did not.
 
 `build/sm86/out/shaders-static` holds every shader of the game translated ahead (35,045 translations, 70,088 loose files).
 A shader that no earlier run drew and that is not in the pipeline key list used to be read from there as two loose files
-and its JSON parsed on the thread that draws: in the run of 2026-12-11 (main at ab0c871, the key list left from an older
+and its JSON parsed on the thread that draws: in the run of 2026-12-11 (main at ff1d6a6, the key list left from an older
 build) 15 translations were loaded at first use, 8 to 18 ms each, 131.6 ms in all, 13 of them in one burst at 87.9 s
 (a hitch of about 115 ms). Listing that folder takes more than two minutes on the disk it was measured on, so nothing
 can scan it at a start. It has a `shaders.pack` of its own (the same format, `translate_all.py` and `pack.py` write it
@@ -128,7 +128,7 @@ for any folder) and the runtime reads it differently from the 10 MiB one:
   install of making the static extraction's pack, on top of the extraction and its translations; the loose files stay
   (`vk-translate` and the stale rule read them).
 
-Measured the same day on the practice court route (`run_court.py 1 2`, 127 s, main at ab0c871 merged, the version 1 key list of
+Measured the same day on the practice court route (`run_court.py 1 2`, 127 s, main at ff1d6a6 merged, the version 1 key list of
 `build/cache`, 2,466 records), the file cache warm because the pack had just been written from those files, so these are
 not cold numbers and the 8 to 18 ms of the 2026-12-11 morning run could not be reproduced: with the pack file moved aside
 (the earlier behaviour) 3 runs loaded 26, 0 and 0 translations at first use on the draw thread (6.1 ms in all, longest 0.4 ms
@@ -248,7 +248,7 @@ translation read from its pack against its loose files was run once by hand on 2
 Plan 15 P0, 2026-12-10, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, avx2.
 A local timing build of the shader-by-key device self-test loaded all 734 translated keys in sorted order on one
 thread, with validation off. Each pass started a new process. The loader objects used the shader code from
-9e35ac8. The key/stage list was generated before the run. Timers bracketed the two file reads together, the
+f93e74a. The key/stage list was generated before the run. Timers bracketed the two file reads together, the
 interface parser, binding renumbering and module preparation, and the Vulkan module creation call.
 The passthrough rewrite is included in preparation. Total time also includes lookup and bookkeeping.
 

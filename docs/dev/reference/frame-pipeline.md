@@ -670,7 +670,7 @@ there; the HUD's score digits with their white and black outline and their strip
 corners, the first thing to look at after a change to `DRAW_SKIP_SITES`); `MTF_GAME_SPEED=realtime` with `MTF_DIAG_DRAW_COST_MS=14` and `22` from the match on, and the step log's steps
 per real second; `MTF_DIAG_SPEED_FLIP=600` with the cost for the live switch both ways.
 
-Measured 19/12 (the owner's PC while busy with other work: RTX 5080, driver 621.47, Windows 11; commit 05d5282 plus
+Measured 19/12 (the owner's PC while busy with other work: RTX 5080, driver 621.47, Windows 11; commit 05e3664 plus
 the uncommitted tree; packet A), from step 1500, 73.7 s of match: no cost 59.99 steps a second and 60.0 pictures;
 14 ms 59.98 and 30.3; 22 ms 59.96 and 20.3 (`per-frame` with 14 ms: 54.6 steps a second). One pad read every step,
 with a picture or not. With 14 ms, 2,100 pictures from 30 s all 2 periods apart.
@@ -894,7 +894,7 @@ The animation starts only from a timer of 24; that case was read, not met in a m
 **Below 60** nothing here applies. At 30 the match still runs 60 steps a second and draws every second one (59.8 steps a
 second measured, 1,803 of 3,126 without a picture).
 
-Measured on 2026-12-23 (46e6ec7 plus the working tree, i9-11900K, RTX 5080, one route at 60 and at 120, `per-frame`):
+Measured on 2026-12-23 (8eefac9 plus the working tree, i9-11900K, RTX 5080, one route at 60 and at 120, `per-frame`):
 the walk before the serve takes 28.0 and 35.0 game steps at both, and its place agrees to 0.001 at every fifth game
 step.
 
@@ -974,7 +974,7 @@ second at 120 as well, so nothing in them needs a row. One measurement is left f
 flower's racket the time from a throw to the ball leaving the court is the same at both.
 
 Measured on 2026-12-30 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, off-screen, a tree with uncommitted changes on
-b06777d; the first match of the Mushroom Cup from a script, the game's memory read once a picture): a shot starts at the
+3771e51; the first match of the Mushroom Cup from a script, the game's memory read once a picture): a shot starts at the
 beginning of a game step. In 30 shots at 120 the ball's phase (+0x40) was 0 on the step of the contact, and in 21 of them it
 had been half a game step the step before: `NRO+0x1093B04` clears it, for the ball and for the trial flights the shot is
 planned with. The same serve bounced after 54 game steps at 60 and at 120, 8 cm apart; 3 cm of that were there at the
@@ -1002,7 +1002,7 @@ steps. Recovery goes at most to the next menu rate at a time, or at once to a ra
 ### Measured step rate
 
 Measured 19/12 (the owner's PC while busy with other work: i9-11900K, RTX 5080, driver 621.47, Windows 11; commit
-05d5282 plus the uncommitted tree; packet G). qGrass with a recorded pad, `--window 0`,
+05e3664 plus the uncommitted tree; packet G). qGrass with a recorded pad, `--window 0`,
 `per-frame`, the cap turned from 60 to N through the menu's path at step 2400, 98 s of match each:
 
 | N | steps a second | game steps a second |
@@ -1024,7 +1024,7 @@ about 23 by the second player (the CPU) fell at 120 (none in the runs at 60): no
 
 ### Frame delivery at 30 and above 60
 
-2026-12-21, 45822aa plus the working tree, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47. qGrass, recorded
+2026-12-21, 329e9b9 plus the working tree, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47. qGrass, recorded
 pad, 2560 × 1440 native DLSS, GTAO, 1280 × 720 window, FIFO, 164.55 Hz, low latency automatic, VRR unknown.
 The menu path set 30 at step 2400 and raised the cap at 3600. Step 2401 through 3600 covers 600 pictures.
 The table counts actual presenter rows and differences of `shown_ms` in `-vk-frames.tsv`. These times include
@@ -1095,7 +1095,7 @@ from a comparison of the presenter's delivery rate.
 
 ### Partial refresh headroom
 
-2026-12-21, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, 45822aa plus working tree. Same qGrass
+2026-12-21, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, 329e9b9 plus working tree. Same qGrass
 recording, automatic latency, 164.55 Hz FIFO window at 1280 × 720, 2560 × 1440 native DLSS, GTAO,
 HD shadows, anisotropic filtering and court lines. The presenter timestamps include host waits.
 Test `present-slot-rate` alternates 1 ms late and on-time completions at 120 fps for 16 pictures.
@@ -1161,16 +1161,16 @@ and logs stay with the developer (they hold the game's pictures).
 
 | Run | Date, tree | What it showed |
 |---|---|---|
-| r1, r2, r10 | 19/12, 05d5282 | the game's own limiter: 14 ms more a picture, 53.0 steps a second (slow motion, never recovered); with the game's own skip every 2nd step 55.9 (58 at first, 53 at the end: the fixed slot rule cost a whole period at times); 22 ms with the skip and no slot wait, 52.4 |
-| r5, r7 | 19/12, 05d5282 | the limiter's rate at 30: 30.0 steps a second, the score at the same step as at 60 (half speed); at 120 with a picture every 2nd step 119.6 (double speed): the match counts steps |
-| r9, r11 | 19/12, 05d5282 | the game's skip from step 1 (no submission): letters missing in the menus (59.2 steps a second); submitting every step and passing only the present and the index swap: all text there (60) |
-| packet A, g0, e14 | 19/12, 05d5282 + tree | the step clock and the policy: no cost 59.99 steps a second and 60.0 pictures, 14 ms 59.98 and 30.3, 22 ms 59.96 and 20.3 (`#how-to-test-steps-without-a-picture`); g0, the display wait counted in the busy time: 24.6 ms a step with a picture, 3.9 without, the whole match at a picture every 2 without a cost; e14, mkw-recomp's 8 % margin: 14 ms more, 54.6 steps a second |
-| packet C | 19/12, 05d5282 + tree | below 60 by the limiter's rate the match does not keep its speed; at 30 the human serve never connected (the serve swing's countdown counts steps, `#step-counters`) |
-| investigation D | 19/12, 05d5282 + tree | what a step carries besides its picture (`#light-replay`); the game's own skip loses glyph uploads (the speech bubble's letters, the speed display blank); with the light replay's rule (runs d2, d3: a picture every 2nd, 3rd step) 59.95 to 60.0 steps a second, 30.0 and 20.0 pictures, one pad read each step, a step without a picture's submission 0.161 and 0.271 ms of GPU against 0.993 and 1.378 ms for the others of the same run, 4.02 M and 5.36 M draws left out, all letters, the big screen and the score digits right; e1 (`realtime`, 14 ms more): 60.0 steps a second, 0.169 against 0.912 ms |
-| packet E | 19/12, 05d5282 + tree | the light replay on five courts; the score digits lost their outline with fewer pictures (not the light replay: investigation F) |
-| investigation F | 19/12, 05d5282 + tree | the cause of the flat digits: the transient pools' swap passed by (`#the-end-of-a-frame`); after the fix, frames the detector flagged a picture every 2nd / 3rd step / `realtime` with a made-up cost, before and after: grass 23/3, 4/3, 6/8; clay 8/1, 5/5, 5/4; night 21/4, 26/4, 3/3; Waluigi Pinball 45/6, 4/6, 41 (18 ms)/3; Tournament 8/3, 12/3, 31/4 (every one after the fix a menu, scenery or a whole digit fading, by eye in zoomed crops; the runs with a picture every step flag 1 to 5); 59.7 to 60.0 steps a second with validation off, the no-picture job 0.08 to 0.46 ms of GPU against 0.87 to 2.17 ms |
-| packet G | 19/12, 05d5282 + tree | the match above 60 (`#measured-step-rate`); t240: from 60 the ladder climbed 2 s a level, 8 s to 120 |
-| verification of 2026-12-20 | 20/12, 45822aa + the review's tree | `#measured-after-the-review-of-2026-12-20` |
+| r1, r2, r10 | 19/12, 05e3664 | the game's own limiter: 14 ms more a picture, 53.0 steps a second (slow motion, never recovered); with the game's own skip every 2nd step 55.9 (58 at first, 53 at the end: the fixed slot rule cost a whole period at times); 22 ms with the skip and no slot wait, 52.4 |
+| r5, r7 | 19/12, 05e3664 | the limiter's rate at 30: 30.0 steps a second, the score at the same step as at 60 (half speed); at 120 with a picture every 2nd step 119.6 (double speed): the match counts steps |
+| r9, r11 | 19/12, 05e3664 | the game's skip from step 1 (no submission): letters missing in the menus (59.2 steps a second); submitting every step and passing only the present and the index swap: all text there (60) |
+| packet A, g0, e14 | 19/12, 05e3664 + tree | the step clock and the policy: no cost 59.99 steps a second and 60.0 pictures, 14 ms 59.98 and 30.3, 22 ms 59.96 and 20.3 (`#how-to-test-steps-without-a-picture`); g0, the display wait counted in the busy time: 24.6 ms a step with a picture, 3.9 without, the whole match at a picture every 2 without a cost; e14, mkw-recomp's 8 % margin: 14 ms more, 54.6 steps a second |
+| packet C | 19/12, 05e3664 + tree | below 60 by the limiter's rate the match does not keep its speed; at 30 the human serve never connected (the serve swing's countdown counts steps, `#step-counters`) |
+| investigation D | 19/12, 05e3664 + tree | what a step carries besides its picture (`#light-replay`); the game's own skip loses glyph uploads (the speech bubble's letters, the speed display blank); with the light replay's rule (runs d2, d3: a picture every 2nd, 3rd step) 59.95 to 60.0 steps a second, 30.0 and 20.0 pictures, one pad read each step, a step without a picture's submission 0.161 and 0.271 ms of GPU against 0.993 and 1.378 ms for the others of the same run, 4.02 M and 5.36 M draws left out, all letters, the big screen and the score digits right; e1 (`realtime`, 14 ms more): 60.0 steps a second, 0.169 against 0.912 ms |
+| packet E | 19/12, 05e3664 + tree | the light replay on five courts; the score digits lost their outline with fewer pictures (not the light replay: investigation F) |
+| investigation F | 19/12, 05e3664 + tree | the cause of the flat digits: the transient pools' swap passed by (`#the-end-of-a-frame`); after the fix, frames the detector flagged a picture every 2nd / 3rd step / `realtime` with a made-up cost, before and after: grass 23/3, 4/3, 6/8; clay 8/1, 5/5, 5/4; night 21/4, 26/4, 3/3; Waluigi Pinball 45/6, 4/6, 41 (18 ms)/3; Tournament 8/3, 12/3, 31/4 (every one after the fix a menu, scenery or a whole digit fading, by eye in zoomed crops; the runs with a picture every step flag 1 to 5); 59.7 to 60.0 steps a second with validation off, the no-picture job 0.08 to 0.46 ms of GPU against 0.87 to 2.17 ms |
+| packet G | 19/12, 05e3664 + tree | the match above 60 (`#measured-step-rate`); t240: from 60 the ladder climbed 2 s a level, 8 s to 120 |
+| verification of 2026-12-20 | 20/12, 329e9b9 + the review's tree | `#measured-after-the-review-of-2026-12-20` |
 
 ## What the console does
 

@@ -2,7 +2,7 @@
 
 What limited the match at 30, 60 and above, what changed and what was tried and left out.
 
-All runs: Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, 45822aa plus the working tree, the tournament match on
+All runs: Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, 329e9b9 plus the working tree, the tournament match on
 grass, a 1280 × 720 window, FIFO on a 164.55 Hz display, the owner's graphics settings, no controller, no audio. One
 run at a time. Another developer tool was open. Windows of 6 s from 88 s after the first picture; times are the
 present thread's (`shown_ms` in `-vk-frames.tsv`), not scan-out. AMD, Intel and Linux: not tested.
@@ -55,7 +55,7 @@ sometimes 164. `realtime` steps the rate down instead of slowing the match.
 
 The Vulkan calls of the replay moved to a thread of their own ([how](../dev/reference/vk-backend.md#the-recorder-thread),
 option `vk-recorder`, on by default). About 23 % of the replay thread's time was the driver recording commands. Same
-PC (i9-11900K, RTX 5080, 621.47, Windows 11), 45822aa plus the working tree, the tournament match at 1280 x 720,
+PC (i9-11900K, RTX 5080, 621.47, Windows 11), 329e9b9 plus the working tree, the tournament match at 1280 x 720,
 cap 165, `per-frame`, seconds 88 to 94 and 94 to 100, one run a row unless said:
 
 | Processors the game had | Without it, shown fps | With it, shown fps |

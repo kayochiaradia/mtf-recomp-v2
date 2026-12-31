@@ -1,6 +1,6 @@
 # Court coverage and rendering
 
-2026-12-18, base `05d5282` plus local changes, Windows 11 Pro, Core i9-11900K, 64 GB, RTX 5080,
+2026-12-18, base `05e3664` plus local changes, Windows 11 Pro, Core i9-11900K, 64 GB, RTX 5080,
 NVIDIA 621.47, Vulkan 1.4.357. The local 1.1.1 installation used the static shader pack.
 The tests used isolated saves, the Vulkan renderer at 2560 × 1440 and null audio. Only the
 local ignored build folder holds pictures, streams and individual logs. Other hardware,

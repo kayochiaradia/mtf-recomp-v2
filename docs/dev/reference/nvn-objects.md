@@ -130,7 +130,7 @@ Both files are written whole and then put in place (`plat_file_replace`). Their 
 `tools/survey/nvn_driver.py`, the format's reference: the probe writes the survey's bytes exactly, so either can stand
 for the other and `cmp` compares them.
 
-**Evidence.** On 2026-12-11 (commit `10cc295` with stage I2's changes, the 1.1.1 copy, Windows 11, i9-11900K) the
+**Evidence.** On 2026-12-11 (commit `0f6b7c4` with stage I2's changes, the 1.1.1 copy, Windows 11, i9-11900K) the
 probe's two files were byte for byte the ones the survey had written on 2026-12-07 and the ones it wrote again that day
 (726 procedures, 452 pure accessors, 5 checked by run; 180 items, 17 device fields). With the allowance of
 `nvnQueueBuilderGetQueueMemorySize`'s device fields removed for one run, the probe named exactly the five fields the

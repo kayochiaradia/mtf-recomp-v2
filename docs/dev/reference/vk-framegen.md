@@ -115,7 +115,7 @@ and how even the times were.
 `--selftest=gfx-vk-framegen --vk-validation 1` (on the GPU: a square that moved 40 pixels is halfway in the picture
 between, a still plate is untouched, another scene is a cut).
 
-Measured in the game's window (2026-12-22, 45822aa and the working tree, i9-11900K, RTX 5080, driver 621.47, the tutorial
+Measured in the game's window (2026-12-22, 329e9b9 and the working tree, i9-11900K, RTX 5080, driver 621.47, the tutorial
 court, picture 2560x1440, window 2405x1353, V-Sync on a 164.55 Hz display, `--framegen auto`):
 
 | Cap | Factor | Shown a second | From even, mean | Pictures more than 1 ms off |

@@ -48,7 +48,7 @@ static uint64_t g_scan_ns, g_scans, g_sync_jobs, g_copied, g_regions, g_refused,
 //   pages, after the job is recorded; the copies go into a command buffer submitted just before the job's
 //   (vk_pool_sync_used).
 // - job (as before 2026-12-11): at the job's start, every pool read in the last three jobs, whole: 40 GetWriteWatch
-//   calls a job on the Academy clay court (RTX 5080, 2026-12-11, 433377c). use: 15 a job, and the replay thread's
+//   calls a job on the Academy clay court (RTX 5080, 2026-12-11, 7db788e). use: 15 a job, and the replay thread's
 //   recording 1.1 ms a frame shorter (vk-memory.md#mirror-refresh).
 enum { SYNC_JOB, SYNC_USE };
 static int g_sync = SYNC_USE;

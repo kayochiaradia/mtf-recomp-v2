@@ -162,7 +162,7 @@ and what the game's own code shows about itself.
 
 The decode is meant to equal the specification's for every field the translator reads, and the translation to be the
 same. The owner made the own table the only model on two conditions: no loss, and not much slower (decision 0010,
-third follow-up). Both measured with the developer's specification as the checker on commit 7c6d04a (the table, the
+third follow-up). Both measured with the developer's specification as the checker on commit 5a3abeb (the table, the
 decoder and the translator as committed; the uncommitted changes of that day touch only the model choice, the tools
 and the tests), 2026-12-07, Intel Core i9-11900K (8 cores, 16 threads), 64 GB, Windows 11, 12 workers.
 

@@ -339,7 +339,7 @@ package](release-package.md): the runner still runs from the checkout and finds 
 ### The measured table
 
 Measured 2026-12-11 on the owner's PC (Intel Core i9-11900K, 8 cores and 16 threads, 64 GB; GeForce RTX 5080,
-driver 621.47; Windows 11 Pro 26200), commit 34e1bf7 with this stage's work, Python 3.14.7, clang 23.1.5
+driver 621.47; Windows 11 Pro 26200), commit f5f2987 with this stage's work, Python 3.14.7, clang 23.1.5
 (llvm-mingw 20261104), the 1.1.1 `.nup` (14.7 GiB) on the same SSD as the installation, an empty installation made
 by `dev_install.py` (50.5 MB: kit, fonts, libraries). The run stopped once at `shader-extract` (a bug of this
 stage's, fixed) and was resumed: each step's time is its own. Seconds include the step's cleanup.

@@ -27,7 +27,7 @@ On 2026-12-17, an isolated lookup benchmark used 3,574 distinct graphics states 
 with shader keys mapped to sequential runtime IDs. It looked up each state 250 times in a shuffled order
 and checked the returned entry each time. Across four samples per build, lookup took 191–195 ns with
 byte-wise FNV-1a and 31–32 ns with CRC32C. The longest chain in the 4,096-bucket table went from six
-entries to five. Both used clang `-O2 -march=x86-64-v3` on Windows, i9-11900K, checkout `05d5282`
+entries to five. Both used clang `-O2 -march=x86-64-v3` on Windows, i9-11900K, checkout `05e3664`
 with local changes. This benchmark runs on the CPU.
 
 Four 126-second Academy clay runs on that checkout used the RTX 5080, driver 621.47, at native 1440p
@@ -127,7 +127,7 @@ the whole file again at every exit. Each save is logged with the
 time the copy held pipeline making and the write's time; the end of the run counts the saves and those put off.
 
 Measured (2026-12-08, i9-11900K, RTX 5080, NVIDIA 621.47, 2560x1440 window, the practice route from an empty save,
-commit 6a41ae9 plus this change): the run killed at 90 s (`build/scratch/gpu/close_run.py 90 kill`) had saved 4 times
+commit 67bf718 plus this change): the run killed at 90 s (`build/scratch/gpu/close_run.py 90 kill`) had saved 4 times
 (at 9, 27, 36 and 47 s: 2.2 to 3.9 MB, the copy holding pipeline making 0.4 to 0.8 ms, written in 2.8 to 4.5 ms, no
 save put off) and its 3,907,117-byte file was there after the kill; with `--vk-cache-autosave 0` the same kill left
 no file. The route run to its end afterwards made its 286 pipelines in 28.8 ms (longest 2.6 ms) from the first run's
@@ -258,7 +258,7 @@ thread's waits for them); its `pipelines` and `pipeline_ms` are the replay threa
 pipelines with those waits. The driver's own shader cache is not touched.
 
 Measured on 2026-12-08 (i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440 in a window; this
-change on 0c50ee2; `tools/gfx/hw_measure.py` routes, `--audio null`, a copy of the save). Per route a record run made
+change on 8b531e1; `tools/gfx/hw_measure.py` routes, `--audio null`, a copy of the save). Per route a record run made
 the list and the cache in an empty folder; then 3 runs with `--vk-prewarm 0` and 3 with 1, interleaved, the cache
 file deleted before each and the list kept (it grows when a run meets pipelines the earlier ones did not):
 
@@ -327,7 +327,7 @@ An unseen draw can therefore still cost time at first use.
 ### The shipped list
 
 The 2026-12-17 tournament run added one compute record for the audience after its translation was fixed.
-On Windows 11, i9-11900K, RTX 5080 driver 621.47, working tree based on `05d5282`, its first build on the replay
+On Windows 11, i9-11900K, RTX 5080 driver 621.47, working tree based on `05e3664`, its first build on the replay
 thread took 34.4 ms with validation enabled. The merged list has 2,135 records including 19 compute records.
 
 This PC's key list knows only what this PC drew: a first start has none, and a court, character or mode not played
@@ -414,7 +414,7 @@ Their pipelines are made at their first draws, as before, and go to the PC's own
 
 ### First visit with the shipped list
 
-On 2026-12-11, revision `bb286ac`, the Windows 11 PC with an i9-11900K and an RTX 5080 (NVIDIA 621.47) ran the
+On 2026-12-11, revision `0a208e5`, the Windows 11 PC with an i9-11900K and an RTX 5080 (NVIDIA 621.47) ran the
 150-second scripted Free Play route at 2560×1440. Each run started with an empty per-PC key list. Each combination
 below ran twice, switching `--vk-prewarm-shipped` off and then on in each repetition. “Empty” means the runtime
 started without its saved Vulkan pipeline cache file. NVIDIA's own disk cache stayed in place.
@@ -435,7 +435,7 @@ The route uses a random CPU opponent. The pipeline counts show a consistent redu
 courts. The presentation intervals overlap, and a first install with a cold vendor cache remains unmeasured.
 
 On 2026-12-17, the same PC ran Free Play on Academy clay for 126 s at native 2560×1440, SMAA High,
-with the working tree based on `05d5282`, `--mutex-spin 50 --mutex-spin-handoff 1` and six prewarm
+with the working tree based on `05e3664`, `--mutex-spin 50 --mutex-spin-handoff 1` and six prewarm
 threads. Each run used an isolated folder. The empty folder retained access to the shipped pipeline
 list and shader packs, and NVIDIA's driver cache was left alone.
 

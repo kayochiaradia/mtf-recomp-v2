@@ -172,7 +172,7 @@ As in `controls.md`. The players' array and the match's state were already known
 
 ## Measured in a match
 
-2026-12-30, commit b06777d with the day's uncommitted work, Windows 11, GeForce RTX 5080 (driver 621.47), Vulkan, 60
+2026-12-30, commit 3771e51 with the day's uncommitted work, Windows 11, GeForce RTX 5080 (driver 621.47), Vulkan, 60
 steps a second: a singles match of the person (one DualSense) against the computer, kind 0x14, mode 0, without Fever
 Rackets (`0x3E4B811` at 0), seven points, 9,633 steps. The players, the match's state, its rules and the first ball
 were written every step (`MTF_DIAG_DUMP`, `../reference/frame-pipeline.md#diagnostics-of-steps-without-a-picture`)

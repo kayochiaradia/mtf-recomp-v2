@@ -179,7 +179,7 @@ One presentation slot was lost during the match in each run. A single GPU and on
 trade-off on other hosts open.
 
 **Transferring active waiters.** On 2026-12-17, Windows 11, Core i9-11900K, RTX 5080 driver 621.47,
-working tree based on `05d5282`, Academy clay Free Play at native 2560×1440 with SMAA High, a
+working tree based on `05e3664`, Academy clay Free Play at native 2560×1440 with SMAA High, a
 50 µs budget and the developer overlay. Each 126 s run used copies of the same settings, save and
 warm cache. Wait counters were off. The interval is the difference between consecutive `shown_ms`
 values. The entrance covers 11.5 s from the first court viewport correction, followed by 30 s
@@ -271,7 +271,7 @@ log omits the wait report.
 
 The option is off by default because the try-lock changed the uncontended path measurably. On 2026-12-11, on
 Windows with an i9-11900K and RTX 5080 (driver 32.0.16.2147, GPU idle), a synthetic single-thread loop on base
-`a5a83f3` with this instrumentation alternated two million uncontended lock/unlock pairs per path. Median time
+`bead62a` with this instrumentation alternated two million uncontended lock/unlock pairs per path. Median time
 per pair over eleven pairs of runs after warm-up was 9.62 ns for the original path and 11.18 ns with counters on.
 In a separate comparison it was 9.63 ns for the original path and 9.79 ns with the option off.
 
@@ -314,7 +314,7 @@ the log for precise frame boundaries. On Windows these timestamps are QPC conver
 can drain up to 512 samples; excess samples are counted in the log. Samples can be joined to the thread's
 ETW ReadyThread and CSwitch events to distinguish runnable time from running time.
 
-On 2026-12-14, Windows 11 / i9-11900K / RTX 5080 (621.47), a working build based on `6e86114` ran the Academy
+On 2026-12-14, Windows 11 / i9-11900K / RTX 5080 (621.47), a working build based on `954ee9d` ran the Academy
 clay entrance with 50 µs polling, split host reservations, 1440p and the developer overlay. A 16 s WPR system
 trace captured ProcessThread, CSwitch and ReadyThread events, without stacks. The six priority-42 recording
 workers were identified by OS thread ID in the run's CPU table. In the seven guest frames over 100 ms, 1,569
@@ -370,7 +370,7 @@ All six runs had zero expired or replaced presentation slots over the following 
 The existing polling policy is retained because restricting it increased long frames in every pair.
 
 On 2026-12-14, Windows 11, i9-11900K, RTX 5080 (621.47), Academy clay Free Play at 2560×1440 on the working
-build based on `6e86114`: seven entrance frames over 100 ms contained 99,378 completed unlock grants. The
+build based on `954ee9d`: seven entrance frames over 100 ms contained 99,378 completed unlock grants. The
 three means were 0.302 µs (request to grant), 3.575 µs (grant to waiter back under the kernel lock) and
 0.041 µs (kernel lock to virtual core), using a 50 µs polling budget and split host reservations. Host
 wake-up and reacquisition are combined in the middle figure. These are sums over threads divided by grants,
@@ -634,7 +634,7 @@ although the commands are recorded in host memory and never in the game's. Each 
 so does each chunk freed later. The rule is mkw-recomp's (MIT, `runtime/gfx/nvn/api/nvn_api_cmd.c`). The table of
 candidates above missed it because both ports called back equally often.
 
-| Two runs each, the heavy red court, 2026-12-23, `46e6ec7` + working tree | Callback at each full chunk | Only without memory |
+| Two runs each, the heavy red court, 2026-12-23, `8eefac9` + working tree | Callback at each full chunk | Only without memory |
 |---|---|---|
 | Mutex sleeps in the load | 106,233 and 108,019 | 7,737 and 6,990 |
 | Frames of 115–141 ms at the court's entry | in both | none in the second run; three long frames in the first, which did not come back |
@@ -677,7 +677,7 @@ kernel lock is taken again after it):
 - On 2026-12-17 a run with `ipc-yield=0` and the default StartThread wait hit the startup race on core 0
   at 0.326 s. After the [startup IPC change](#creating-and-starting), 12 short boots and a full match route
   reached the game module with the same profile on Windows, i9-11900K, RTX 5080 driver 621.47, working tree
-  based on `05d5282`. The full run released the core during 74 of 41,144 IPC requests. The startup record
+  based on `05e3664`. The full run released the core during 74 of 41,144 IPC requests. The startup record
   still belongs to the game, so this test cannot rule out every scheduling race.
 - `SetThreadActivity` and `GetThreadContext3` have no handler (not reached).
 

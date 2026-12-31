@@ -101,7 +101,7 @@ The [ahead pass](#mirror-ahead) skips these direct imports. The copy fallback, i
 path, `job` and `lazy` retain their pool selection.
 
 Measured on 2026-12-17 in two 126 s Academy clay Free Play runs, before and after this change
-(local tree over `05d5282`, Windows 11, i9-11900K, RTX 5080, 621.47). Both used fresh copies of
+(local tree over `05e3664`, Windows 11, i9-11900K, RTX 5080, 621.47). Both used fresh copies of
 the same save, settings and caches, native 2560×1440, SMAA High, FIFO, 164.55 Hz, low latency auto,
 developer overlay and 50 µs mutex polling without handover polling. The pool's first binding read
 16 bytes. The wider window checks whether the delay simply moved to an adjacent picture.
@@ -178,9 +178,9 @@ a size-zero read, reuse across jobs being refused and the direct binding after a
 See the [doubles measurements](../../research/rendering-performance-20261217.md#measured-overlap-and-cpu-samples).
 
 Measured before the change (2026-12-11, i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200; Academy clay
-court, 127 s profile of 6328e01, `job`): 0.539 ms and 35 queries a job (~15 us a query), 20.6 % of the replay
-thread's busy samples in `GetWriteWatch` (1,874 of 9,117). After it (the same machine and court, 433377c against
-433377c with this change, 3 runs each way alternated): the replay thread's recording in the match 9.45, 9.47 and 9.79
+court, 127 s profile of 9cb7767, `job`): 0.539 ms and 35 queries a job (~15 us a query), 20.6 % of the replay
+thread's busy samples in `GetWriteWatch` (1,874 of 9,117). After it (the same machine and court, 7db788e against
+7db788e with this change, 3 runs each way alternated): the replay thread's recording in the match 9.45, 9.47 and 9.79
 ms a frame with `job`, 8.42, 8.33 and 7.89 with `use`; 40 queries a job against 15; 60 fps both ways. Device losses
 and validation: 40 boots each way under `--vk-validation 1` and 40 without, each through the swapchain's re-creation
 at full screen: none lost, the same messages both ways (all from the overlay's placeholder textures, a defect of their own).
@@ -199,7 +199,7 @@ earlier in the replay thread's timeline; the end line counts them (`N made as th
 
 Measured, the court's first frame (2026-12-12, i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200,
 2560x1440 off-screen (`--window 0`): the display was off; Academy clay Free Play route, 92 s; `perf-leads` at
-`0f8894c` with this change and a temporary per-job GPU timeline, not in git: a timestamp before each pass, draw,
+`3ce635d` with this change and a temporary per-job GPU timeline, not in git: a timestamp before each pass, draw,
 dispatch, transfer and texture upload). Its first job, without the switch: 264.5 ms of GPU work, of which 70.1 ms copy
 198.7 MiB into new mirrors (2.8 GB/s from the imports) and 153.9 ms are 10,007 draws reading the imports (4,303 draws
 of one program 45.1 ms, 1,920 of another 32.4 ms). With it: 95.0 ms, of which 43.6 ms copies (122.6 MiB) and 16.0 ms
@@ -213,7 +213,7 @@ few pools at each present of the loading screen, so its first match frame copied
 
 Measured (2026-12-12, the machine above, Windows 11 Pro 10.0.26200; 2560x1440 full screen, FIFO, the window in
 front, the performance monitor off; the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s,
-the opponent random; `perf-leads` at `0f8894c` with this change, no instrumentation). Two passes, default and
+the opponent random; `perf-leads` at `3ce635d` with this change, no instrumentation). Two passes, default and
 `--vk-mirror-early 1` alternated, each started after 2 minutes of an idle machine (CPU 7.6 % and 3.2 % on average, the
 disk idle) with the other workers held off; every run shown. Frame time is the interval between two frames' ready
 times (`build/scratch/perf-old-new/analyze.py`); Tc is the court's first shadow pass; the court's first frame is the
@@ -351,7 +351,7 @@ does not establish that ahead caused it. The two longest entrance intervals both
 with a 97.71 MiB upload. No new pipeline was built in either entrance. Given the extra memory
 and the variable timing, ahead remains opt-in.
 
-Measured 2026-12-12 (RTX 5080, driver 621.47, 2560x1440 full screen, FIFO, commit 78a4f62, both arms with
+Measured 2026-12-12 (RTX 5080, driver 621.47, 2560x1440 full screen, FIFO, commit 209aa7e, both arms with
 `--vk-mirror-early 1`, the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s, the
 performance monitor off, three alternated pairs, every run shown; the machine was not sampled for idleness before the
 pass and another worker's diagnostic runs may have overlapped, so the Controls-screen column is weak):
@@ -372,12 +372,12 @@ three pairs) the court frame was 94-103 ms off and 85-94 ms on, its GPU time 25-
 never read. **Not yet the default:** the Controls screen had more frames over 25 ms with the option in two of the
 three pairs (4 and 6 against 13 and 22; the first pair, 63 and 56, was disturbed both ways), which is the regression
 this section named, and the pass was not on a sampled idle machine. Repeated the same day on a sampled idle machine (CPU 1.4 % average and 3.1 % at most
-before, 1.2 % and 2.2 % after; the same route and options, commit 74ac313): court first frame 128 / 140 / 138 ms off
+before, 1.2 % and 2.2 % after; the same route and options, commit 60c653f): court first frame 128 / 140 / 138 ms off
 and 63 / 99 / 88 ms on, its GPU time 59.3 / 58.4 / 58.4 ms against 15.5 / 33.6 / 37.3 ms; Controls-screen frames
 over 25 ms 3 / 3 / 5 off and 45 / 10 / 22 on; entrance and match unchanged; 68-76 MiB never read. Both effects are
 real: the court frame is 39-65 ms shorter and the Controls screen is worse (fixed below).
 
-**What made the Controls screen worse** (2026-12-12, the same machine and route, commit 2294225 with a temporary
+**What made the Controls screen worse** (2026-12-12, the same machine and route, commit c1db5fa with a temporary
 timing of every `GetWriteWatch` call, pools'-lock wait and helper import, not kept; one run each way, the machine
 not sampled). In 74.4-75.7 s the import helper imports 2-5 pools a frame (170-207 imports, 1.2 s of driver time in
 1.3 s), and every write-tracking call of the replay thread waits behind them: 1.4-1.6 ms a call, against 0.00-0.21 ms
@@ -466,7 +466,7 @@ So since that day the default is 1: a pool the CPU can access is imported before
 The pools still imported later are ones the game's CPU cannot write. Modes 2 and 3 keep the fault and stay for
 comparing. What 2 was made for, the long imports of a court load, is mostly gone with `vk-pool-run-break`: the imports
 of a run take 0.2 to 0.4 s in all, not 4 to 6. Compared that day, two runs each in the order 2, 1, 1, 2 (off-screen,
-60 fps, `r32/court.txt`: the title, the menu, the entrance of a stadium match, 48 s, 1.1.1, the lot on `712d584`):
+60 fps, `r32/court.txt`: the title, the menu, the entrance of a stadium match, 48 s, 1.1.1, the lot on `4810f2e`):
 
 | | 2, two runs | 1, two runs |
 |---|---|---|
@@ -484,7 +484,7 @@ The cost is that one pause at the opening. Not compared: other routes, other GPU
 An earlier version's `vk-pools-lazy = true` reads as 1 and `false` as 0 (`settings.md#old-types`).
 
 Before page preparation, five 32 s Windows runs on 2026-12-17 on the i9-11900K and RTX 5080 (621.47, native 1440p,
-SMAA High, split reservations, local tree based on `05d5282`) crossed the end of the opening video.
+SMAA High, split reservations, local tree based on `05e3664`) crossed the end of the opening video.
 The following are the longest intervals between consecutive `shown_ms` samples whose second guest
 present was at 20–22.5 s. The build checks were running concurrently. These are individual diagnostic
 runs. Compare [the full route](vk-present.md#frame-statistics) for normal presentation times.
@@ -561,7 +561,7 @@ direct reads cut the pause at entry from 2.33–2.70 s to 0.61–0.69 s. [Test c
 
 **Pools the CPU can access: 2, the helper.** The import of a pool is the driver walking and pinning its pages under
 a lock of the driver's own. Measured (plano-25, 2026-12-11: i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11,
-2560x1440; the Academy clay court route, main at `b0f9815`; a profile of the whole court load): at 74–76 s, 4 to 10
+2560x1440; the Academy clay court route, main at `e698dd6`; a profile of the whole court load): at 74–76 s, 4 to 10
 frames of 50–420 ms with the GPU at 0.5 ms and nothing uploaded. Six of the game's loader threads were in
 `nvnMemoryPoolInitialize` -> `vk_pool_made` -> `import_range` (`ZwQueryVirtualMemory`, `NtGdiDdDDICreateAllocation`),
 17 % of their samples in the import, and the replay thread was queued on the driver's lock
@@ -608,7 +608,7 @@ run of 2 at most 1 frame over 40 ms at the court load; frame B no longer than th
 lost; frames 5300, 6100 and 6700 with no visible difference; the MiB imported at the end within 5 % of 1's.
 
 Measured (2026-12-11, i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440; Academy clay Free Play
-route, 127 s, an idle machine, commit `4a992d5`). Court load: the frames over 40 ms in the 250 frames before frame B,
+route, 127 s, an idle machine, commit `258e943`). Court load: the frames over 40 ms in the 250 frames before frame B,
 the sum of their time over 16.7 ms, the longest.
 
 | Run | Court load | Frame B | Imported at the end |
@@ -686,7 +686,7 @@ writable. [Guest layout and fallback](memory.md#bounded-reservations),
 and [MapViewOfFile3](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile3).
 
 **Standalone Windows benchmark.** 2026-12-12, i9-11900K, 64 GB, Windows 11, RTX 5080, NVIDIA 621.47,
-`run-break` at `a1bd412`, no game. Five processes rotated the layouts and alternated write watch on/off. Each
+`run-break` at `dd29d4b`, no game. Five processes rotated the layouts and alternated write watch on/off. Each
 process reserved 1 GiB, committed 2 MiB at a time and wrote one byte per 4 KiB page of the committed chunks.
 The gap case skipped alternate chunks. The protection case closed the last page of every chunk after writing it.
 The section case touched the full writable mapping and queried its first 2 MiB through a separate short view.
@@ -722,7 +722,7 @@ layout. A real refusal is covered by `memory-block-fallback`.
 
 **Piece size.** The runtime uses 16 MiB pieces, not the 2 MiB above, because process exit grows with the square of
 the reservation count (`memory.md#bounded-reservations`). The same benchmark rerun 2026-12-12 on the same machine
-(i9-11900K, RTX 5080, NVIDIA 621.47, branch `run-break` on `a1bd412`, no game) reproduced the table above within its
+(i9-11900K, RTX 5080, NVIDIA 621.47, branch `run-break` on `dd29d4b`, no game) reproduced the table above within its
 ranges (continuous with write watch: query 10,872 µs, allocation 11,978 µs; adjacent: 5.93 and 70.5 µs). A variant
 divided the 1 GiB into pieces of each size; write watch on, the 64 KiB import at a piece's start, µs, median of five
 processes (minimum–maximum):
@@ -742,7 +742,7 @@ on, a write-watch call can wait behind it about as long as behind the continuous
 thread's write-watch calls wait while the helper imports (1.4-1.6 ms a call before, `#mirror-ahead`) is a number
 the court pass has to give, not one this benchmark predicts.
 
-**Measured in game, 2026-12-14.** Windows 11, i9-11900K, RTX 5080, driver 621.47, build of `6e86114`.
+**Measured in game, 2026-12-14.** Windows 11, i9-11900K, RTX 5080, driver 621.47, build of `954ee9d`.
 Three on/off pairs ran consecutively on the Academy clay court route at 2560×1440, 100% scene scale, FIFO,
 low latency Auto, monitor overlay off. In the Controls window [74, 77.3) s, all guest presents were counted,
 including pictures the presenter later dropped. Each run started with a copy of the same save and cache.
@@ -756,7 +756,7 @@ All three divided runs reported 4,453 split pairs, zero fallbacks and zero faile
 had seven guest intervals over 100 ms during the entrance. These passes had no external idle sampling or
 per-import instrumentation. The zero-hitch target and cross-device acceptance remain open.
 
-On 2026-12-14, the same machine, driver and route on the working build based on `6e86114` ran with the
+On 2026-12-14, the same machine, driver and route on the working build based on `954ee9d` ran with the
 developer overlay, split reservations and 50 µs mutex polling. In the order ahead off / on / on / off,
 the first heavy court recording took 53.3 / 44.8 / 45.5 / 52.3 ms on the replay thread, with 36.1 / 15.8 /
 15.7 / 34.1 ms of GPU work. The Controls screen had 4 / 4 / 3 / 4 guest intervals over 25 ms. During the

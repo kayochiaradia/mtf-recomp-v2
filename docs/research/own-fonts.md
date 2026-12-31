@@ -58,7 +58,7 @@ and is OFL too (`OFL-MTFR-Buttons.txt`).
 The owner, looking at the game (2026-12-09): some of our fonts look different from the console's. Measured with
 `tools/fonts/compare_console.py` (`fonts.md#comparing-with-the-console`) against the owner's firmware dump of the six
 shared fonts, read on the developer's machine with the owner's permission; nothing of it entered the project, only the
-numbers below. Per em, console / ours; before: the set of main fa794bb (`build/fonts` as built by `build_fonts.py`);
+numbers below. Per em, console / ours; before: the set of main 34769be (`build/fonts` as built by `build_fonts.py`);
 after: the set as changed below (`fonts.md#metrics`).
 
 The changes, in the order made: the comparison tool; the letters scaled to the console's cap and x height (Noto Sans

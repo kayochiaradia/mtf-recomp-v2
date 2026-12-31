@@ -19,7 +19,7 @@ A mod is a folder of loose files that stand in for the game's. The game's RomFS 
 2. **When the game hands its NRO to `ldr:ro`** (`mods_apply`), after the hash check and before the mapping, the file
    table in it is read. For each file a mod has, its record gets the new size and place, and the checksum the new
    file's. The checksum needs the whole file, so this is where time goes: 6 ms for a file of 37 MB in the system's
-   cache (2026-12-22, i9-11900K, 45822aa with this work).
+   cache (2026-12-22, i9-11900K, 329e9b9 with this work).
 3. **When the game reads** (`mods_read`), the file's bytes are scrambled as the archive's are, whatever part is asked.
    At most 32 of the mods' files are open at a time, the ones read last: most Linux systems let a process open 1,024.
 

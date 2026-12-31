@@ -93,7 +93,7 @@ the conversion to the output is:
   assumption: the console's own downmix coefficients are not measured);
   In this game the LFE and the centre carry nothing: digital zero over 185 s of the title, the menus and a
   tournament match (185 s at 5.1, 2026-12-31, `--audio null --audio-output 5.1 --audio-capture 185`, a tournament route
-  with A every few seconds, Windows 11, tree on b06777d); the back pair's RMS was 18 dB under the front's. So only the back pair's weight is a guess;
+  with A every few seconds, Windows 11, tree on 3771e51); the back pair's RMS was 18 dB under the front's. So only the back pair's weight is a guess;
 - 2 to 1: the average; 2 to 6: the front pair, the rest silent; equal counts: as they are.
 
 `auto` believes the channel count Windows gives. A device set up as 5.1 or 7.1 with two real speakers then loses the back

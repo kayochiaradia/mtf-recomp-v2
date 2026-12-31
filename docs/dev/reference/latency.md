@@ -192,7 +192,7 @@ scanout requires a display measurement.
 
 On 2026-12-14, Windows 11, i9-11900K, RTX 5080 (621.47), 164.55 Hz, FIFO, VRR reported unknown, Reflex Auto:
 the Academy clay Free Play route used a copy of the same save and cache for each run. The scene was 2560×1440,
-100% scale. In the 33 seconds starting 11.5 seconds after the first court pass, build `6e86114` with split
+100% scale. In the 33 seconds starting 11.5 seconds after the first court pass, build `954ee9d` with split
 reservations delivered 27 / 33 / 36 fewer Vulkan pictures than guest presents in three runs. With the high-refresh
 timing and raster state changes on that build the counts were 0 / 2 / 1. Intervals between consecutive Vulkan
 table rows longer than 25 ms went from 27 / 32 / 36 to 2 / 5 / 2. The middle corrected run used a 50 µs mutex
@@ -225,14 +225,14 @@ after at the steady value at once.
 
 ## Known problems
 
-- **After a hitch with `low-latency auto`, the press-to-flip stayed long for seconds (2026-12-12, commit ec6c6ad):**
+- **After a hitch with `low-latency auto`, the press-to-flip stayed long for seconds (2026-12-12, commit ba2fd55):**
   on four presses 0.8 s apart, 75, 67, 55 and 43 ms from draw to flip against 18 ms with the mode off. The grid kept
   the tick a late picture took and recovered 0.25 ms a picture. Fixed by the rule above (branch `slot-cap`); simulated
   only so far, the paired game measurement is pending: read `slot_misses`, `slot_replaced`, `slot_expired` and the
   per-press `draw -> flip` after the first heavy frames of a match. Expect one or a few repeated pictures at a hitch
   and the next presses back at 10-12 ms.
 
-- **Measured 2026-12-12 with the provider slot (commit 87ba6a0): even pictures again, a smaller and uneven gain; the
+- **Measured 2026-12-12 with the provider slot (commit 7a9c57a): even pictures again, a smaller and uneven gain; the
   default stays off.** Same machine, route and method as the measurement below, three alternated pairs. Flip
   intervals over 25 ms in the last 20 s: 3 / 3 / 3 off, 5 / 5 / 5 with `low-latency auto` (99th percentile 16.9-17.0
   against 17.3-17.5 ms); `slot_misses` 10 in each run. Press to flip over 34 presses: median 26.3 / 26.5 / 26.8 ms
@@ -242,7 +242,7 @@ after at the steady value at once.
   loading or the slot misses), which is why the mode is not recommended yet.
 
 - **Measured 2026-12-12, Reflex on: lower latency, uneven pictures; the default stays off.** RTX 5080, driver 621.47,
-  2560x1440 borderless, `present-mode fifo`, the piloted grass-court route (115 s, Free Play), commit d8322c1, three
+  2560x1440 borderless, `present-mode fifo`, the piloted grass-court route (115 s, Free Play), commit 1256c7a, three
   alternated pairs with `--frame-link 1`, read with `tools/gfx/frame_link.py`. Press to flip, median of 34 presses:
   24.0 / 24.6 / 28.2 ms off, 14.9 / 12.1 / 15.9 ms with `low-latency auto`. Flip intervals over 25 ms in the last
   20 s of the match: 3 / 3 / 3 off, 3 / 205 / 199 on (1st percentile 0.4 ms, 99th 33 ms on; 16.3 and 17.0 off). The

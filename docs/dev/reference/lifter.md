@@ -123,7 +123,7 @@ pseudocode, FPCR rounding modes, flush-to-zero and default NaN included). `tools
 measured alone against the same base and kept on only where it measured better.
 
 How each was measured: Intel Core i9-11900K (8 cores, 16 threads), 64 GB, NVIDIA GeForce RTX 5080 (driver 621.47),
-Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-08, base = commit d1a438c, `avx2`. Deterministic
+Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-08, base = commit ba8900d, `avx2`. Deterministic
 first: the `.text` of `mtf-recomp.exe` and of the generated objects per module, and the x86 instructions of the 30
 guest functions entered most often in 45 s of the main-menu route with `--gpu null --fnprof 1` (15 of them are `sdk`
 PLT stubs; the rest are the audio renderer's pool and voice queries, the OS critical section and TLS reads, a font

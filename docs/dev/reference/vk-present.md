@@ -244,7 +244,7 @@ frame are saved beside it as `-fNNNNN-g<k>.png` (`vk-framegen.md`).
 ### Frame statistics
 
 On 2026-12-17, three sequential 126 s Windows runs took the same scripted route to Academy clay
-on an i9-11900K and RTX 5080, driver 621.47. Local tree based on `05d5282`, native 2560×1440,
+on an i9-11900K and RTX 5080, driver 621.47. Local tree based on `05e3664`, native 2560×1440,
 SMAA High, FIFO, 164.55 Hz, Reflex auto, mutex polling 50 µs, handover polling off. Each used
 a fresh copy of the same cache, settings and save. The match window was 30 s starting 11.5 s after
 the court viewport warning. Wake counts cover the run and use the CPU account's two queue sites.
@@ -272,7 +272,7 @@ tell what kept the presenter from observing it sooner.
 
 With direct notification the presenter no longer waits on the timeline or looks up a timestamp
 under the submission lock. Two 126 s Academy clay Free Play runs on 2026-12-17 used the same
-settings as above on Windows 11 (i9-11900K, RTX 5080, 621.47, local changes over `05d5282`).
+settings as above on Windows 11 (i9-11900K, RTX 5080, 621.47, local changes over `05e3664`).
 Percentiles exclude the first picture. Times are in ms.
 
 | Low latency / handover polling | Pictures | Recording to publication p50 / p99 | Publication to observation p50 / p99 | Match FPS | Longest match interval |
@@ -392,13 +392,13 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 Machine: i9-11900K, 64 GB, RTX 5080 (discrete), NVIDIA 621.47, Windows 11 Pro 10.0.26200; the monitor 2560x1440 at
 164.55 Hz with adaptive sync (VRR), the game windowed (2405x1353) without the focus; scene: the `serve` route
 (`docs/dev/game/routes/tournament-serve-vk.txt`, `tools/gfx/hw_measure.py --route serve`), the steady match from 99 to
-133 s of each run, `tools/gfx/pacing.py`; tree 401400c (the executable `build/bin/ab`; the sides marked "base" are fa794bb,
+133 s of each run, `tools/gfx/pacing.py`; tree 743698a (the executable `build/bin/ab`; the sides marked "base" are 34769be,
 the tree before the branch). 3 runs a side, the sides alternating, on 2026-12-09 (rows base, mbx0, prec 1-2, def 1-3) and
 2026-12-10 (prec 4, def 4-6). Every number is for this monitor only. The decisions were taken within one day's runs.
 
 | Side | Options | Runs | Present interval p99 ms (runs) | Presents over 17 ms in 34 s (runs) | Wait before present p50 ms |
 |---|---|---|---|---|---|
-| base | fa794bb: FIFO, the old waits | 3 | 24.40 / 18.33 / 17.34 | 699 / 259 / 211 | 13.78 / 4.25 / 4.88 |
+| base | 34769be: FIFO, the old waits | 3 | 24.40 / 18.33 / 17.34 | 699 / 259 / 211 | 13.78 / 4.25 / 4.88 |
 | mbx0 | `--present-mode=mailbox --precise-wait=0` | 3 | 17.88 / 19.54 / 17.69 | 260 / 214 / 196 | 2.92 / 3.13 / 8.39 |
 | prec | `--precise-wait=1` (auto = mailbox here) | 3 | 18.46 / 17.37 / 21.65 | 48 / 34 / 142 | 3.69 / 5.40 / 16.63 |
 

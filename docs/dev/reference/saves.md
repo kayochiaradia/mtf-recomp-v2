@@ -99,7 +99,7 @@ game that was started some other way it is refused, as that game's next commit w
 encrypted by the game.
 
 The file does not belong to a user. A save made by the old project under another user id opened at the main menu with
-its progress; random bytes of the same size started the tutorial, as a new save does (2026-12-22, 45822aa plus the
+its progress; random bytes of the same size started the tutorial, as a new save does (2026-12-22, 329e9b9 plus the
 working tree). A file taken from a console or an emulator: not tested.
 
 What it does follows mkw-recomp's `tools/prepare/saves.py` (MIT, 2e0e9939); the code is ours.

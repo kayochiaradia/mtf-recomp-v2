@@ -263,7 +263,7 @@ mtf-recomp --lan-ip 127.0.0.2 --lan-peer 127.0.0.3 --pad-script docs/dev/game/ro
 mtf-recomp --lan-ip 127.0.0.3 --lan-peer 127.0.0.2 --pad-script docs/dev/game/routes/local-play-guest-vk.txt --save-dir B ...
 ```
 
-Played this way on 2026-12-22 (i9-11900K, RTX 5080, 7c6b4e4 with the fix of the step rate): Local Play and LAN Play from
+Played this way on 2026-12-22 (i9-11900K, RTX 5080, a9a544a with the fix of the step rate): Local Play and LAN Play from
 the room to a point won, the same score on both sides; the guest closed in the middle of the match: the host shows the
 game's "communication error" and goes back to its menu. Not tested: two PCs, three or four players, two on one PC in a
 room, special matches, a network that loses packets.

@@ -185,7 +185,7 @@ r4-clamp, r4-fix, r4-ref). Tournament, the stadium's overview and the introducti
 correction.
 
 Those kept draws were the dark patches on the court as a player runs in (owner's report, 2026-12-10; RTX 5080, NVIDIA
-621.47; Free Play, Mario, the stadium's walk-on; base `b487994` with this change). The character shadow map (1024 x 1024) is
+621.47; Free Play, Mario, the stadium's walk-on; base `1d21dee` with this change). The character shadow map (1024 x 1024) is
 drawn with viewports of 32,000 to 54,000 texels; the fan-out program's casters (the player) were corrected, the ~53
 draws a frame of `487651b2...` (static scenery) were kept inside the limits, which moves casters the game put
 thousands of texels outside the map into it: hard-edged dark shapes on the court and the player's shirt. Measured on

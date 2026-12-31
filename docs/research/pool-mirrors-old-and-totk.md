@@ -172,7 +172,7 @@ sensitive to a single hitch. Mean recording time improved in only one pair.
 ## Texture change detection and mirror fills (2026-12-17)
 
 Source reviewed: TotK Recomp `386de5197938bc5a3ffb706262a988f7f689a857`, MIT. The local evidence comes from
-the four 126-second Academy clay runs on Windows, i9-11900K, RTX 5080, driver 621.47, v2 `05d5282` with
+the four 126-second Academy clay runs on Windows, i9-11900K, RTX 5080, driver 621.47, v2 `05e3664` with
 the working-tree changes described in [the pipeline lookup measurements](../dev/reference/vk-pipelines.md#dynamic-state-and-the-key).
 
 1. **Check written pages before hashing a texture.** TotK takes one write-watch snapshot per 2 MiB region per

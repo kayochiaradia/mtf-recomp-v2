@@ -26,7 +26,7 @@ PC, `#what-v2-measured`). What was built: `../dev/reference/vk-present.md#presen
 | mk8-pc-recomp | mailbox | `runtime/cfg.c:155`; the same help text as totk's (`recomplauncher.json:396-420`); the same pick (`runtime/gfx_present.c:531-543`) and the same Deck profile with FIFO (`runtime/cfg.c:381-389`). |
 | Longshot | Auto = mailbox | "Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows" (`docs/user/graphics-and-controls.md:340`). Its renderer's comment: "mailbox when the driver has it (latest frame, no tear). The game paces itself" (`gpu/vk/vk_main.cpp:1379`). Windows without mailbox: immediate, because "AMD's driver has none, and FIFO held anything under 60 fps at 30"; Linux: not immediate, because "immediate on NVIDIA's X11 path turns vblank off for every output" (`vk_main.cpp:1409-1411`). With DLSS frame generation Auto is FIFO: mailbox "puts the made frames on the refresh grid ... FIFO on a VRR display shows each one when it is presented" (`vk_main.cpp:1394-1400`). On Linux it prefers Wayland because "NVIDIA's X11 surface has no mailbox"; under gamescope it leaves SDL's order alone (`host/posix/display_sdl.c:557-567`). |
 | the old project | **FIFO** | `runtime/cfg.c:74` (`VK_PRESENT`, default `fifo`). Its menu: "Mailbox: the newest frame at each refresh: no tearing, less delay, more GPU work" (`runtime/ui_text.c:44`). It switched to mailbox only for frame generation past the monitor's refresh, where FIFO "held the game, and the frames were cut to what fits" (`runtime/gfx_present.c:192-205`, `327-350`). |
-| v2 before this branch | FIFO (`vsync = 1`) | `vsync = 0` gave mailbox where offered, else immediate, and skipped the slot wait (fa794bb `vk_present.c`). |
+| v2 before this branch | FIFO (`vsync = 1`) | `vsync = 0` gave mailbox where offered, else immediate, and skipped the slot wait (34769be `vk_present.c`). |
 
 So "always mailbox" holds for mkw, totk, MK8DX and Longshot; the old project kept FIFO. Every project that defaults to
 mailbox gives the same two reasons: no tearing (unlike immediate) and no wait for the display (unlike FIFO). Longshot
@@ -105,13 +105,13 @@ board Valve, product Jupiter or Galileo) would be the follow-up; it was not buil
 99 to 133 s) and `tools/gfx/pacing.py`. Every number is for this monitor only.
 
 Machine: i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, monitor 2560 x 1440 at 164.55 Hz with VRR in a 2405 x 1353
-window; route `serve`, window 99 to 133 s of each run; tree 401400c (`base` is fa794bb); runs of 2026-12-09 and
+window; route `serve`, window 99 to 133 s of each run; tree 743698a (`base` is 34769be); runs of 2026-12-09 and
 2026-12-10. Decisions were taken within one day's runs. Per run, over the 34 s: pictures whose present came more than
 17 ms after the one before (the 60 Hz cadence is 16.67 ms) and the present interval's p99.
 
 | Side | Options | Pictures over 17 ms (runs) | Present interval p99 ms (runs) |
 |---|---|---|---|
-| base | fa794bb: FIFO, the old waits | 699 / 259 / 211 | 24.40 / 18.33 / 17.34 |
+| base | 34769be: FIFO, the old waits | 699 / 259 / 211 | 24.40 / 18.33 / 17.34 |
 | mbx0 | mailbox, `precise-wait=0` | 260 / 214 / 196 | 17.88 / 19.54 / 17.69 |
 | prec | auto (mailbox), `precise-wait=1` | 48 / 34 / 142 | 18.46 / 17.37 / 21.65 |
 | def | auto, `precise-wait=1`, `late-frame=now` (then the default) | 718 / 60 / 92 / 681 / 683 / 640 | 20.68 / 20.43 / 19.44 / 32.77 / 32.46 / 32.05 |

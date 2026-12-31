@@ -231,7 +231,7 @@ citations stay, are the owner's calls.
 **The owner's decision**, in his words: "deixa a tabela própria sempre, desde que não tenha nenhuma perda e não seja
 tão lenta" (keep the own table always, as long as nothing is lost and it is not that slow).
 
-**The two conditions, measured** on commit 7c6d04a (the table, decoder and translator as committed), Intel Core
+**The two conditions, measured** on commit 5a3abeb (the table, decoder and translator as committed), Intel Core
 i9-11900K (8 cores, 16 threads), 64 GB, Windows 11, 12 worker processes, with the developer's specification as the
 other side (details: `../dev/reference/sm86-table.md#what-we-do-the-same-and-where-we-differ`):
 

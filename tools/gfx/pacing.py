@@ -17,7 +17,7 @@ present falls in the window, and prints per run and as the median over the runs 
   game present to slot   from the game's present call to the slot it was given, less the run's smallest such
                          difference (the two tables' clocks differ by a constant)
 and the log's end-of-run counts of late frames ("a little late", "a period late or more"). Runs of the removed
-late-frame = now (tree 401400c) show a little-late frame off the grid: its two steps count as "other", not as a picture
+late-frame = now (tree 743698a) show a little-late frame off the grid: its two steps count as "other", not as a picture
 held two periods.
 
 Run: uv run python tools/gfx/pacing.py build/hw/fifo-1-serve/run1 build/hw/fifo-2-serve/run1 ... [--from 99]
