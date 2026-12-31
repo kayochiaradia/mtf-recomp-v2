@@ -48,6 +48,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,8 @@ from build_fonts import main as fonts_main  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools" / "settings"))
 import strings_c  # noqa: E402
+
+sys.path.remove(str(ROOT / "tools" / "settings"))   # its gen.py would shadow recomp/gen.py in what loads this module
 
 COMMON = ["-std=gnu11", "-fno-strict-aliasing", "-g1"]
 RUNTIME_FLAGS = ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
@@ -189,6 +192,17 @@ def icon_resource(clang: str, brand_dir: Path, obj: Path) -> Path | None:
     return o
 
 
+# doc: docs/dev/reference/build.md#no-paths-of-the-builder
+def path_maps(b: Builder) -> list[str]:
+    """The flags that keep this PC's folders (the user's name in them) out of the runtime's objects, which the kit
+    ships: the paths of the debug information and of __FILE__. Only the runtime's: the game's code is compiled where
+    it is played, and kit.json, which carries its flags, would itself name the folder. The last match wins."""
+    places = [(Path.home(), "~"), (ROOT, ".")]
+    if b.target == "windows":   # llvm-mingw's own headers; on Linux they are the system's
+        places.insert(1, (Path(b.clang).resolve().parents[1], "llvm-mingw"))
+    return [f"-ffile-prefix-map={b.path(place)}={name}" for place, name in places]
+
+
 @dataclass
 class Flags:
     """The compile and link inputs, worked out once per build."""
@@ -251,6 +265,12 @@ def build_flags(args, b: Builder, obj: Path) -> Flags:
     return Flags(defs, inc, rt, prof, gen_flags, glue, vpx_cflags, vpx_libs, hd, hd_flags, runtime_files, brand_dir)
 
 
+def project_version() -> str:
+    """The project's version (pyproject.toml): what the runtime tells the other PC of a room
+    (docs/dev/reference/network.md#the-build-check)."""
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+
 def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game.Unit], link_game.Unit]:
     """The runtime library's members (every runtime source but the glues, RenHDrum's bridge, the self-tests'
     synthetic guest), and game_none.c, the no-game build's glue."""
@@ -266,6 +286,8 @@ def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game
             flags = [*f.rt, *f.hd_flags]
         elif src.name == "ui_stb.c":   # third-party code: its warnings are not ours
             flags = [*f.rt, "-w"]
+        elif src.name == "version.c":   # the only object a new version changes
+            flags = [*f.rt, f'-DMTF_VERSION="{project_version()}"']
         if pgo.profiled(src.relative_to(ROOT / "runtime").as_posix()):
             flags = [*flags, *f.prof]
         if src.name == "game_none.c":
@@ -277,7 +299,8 @@ def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game
                     [*COMMON, "-O2", "-w", MARCH, *f.defs, *f.hd_flags]))  # fmt: skip
     synth = synth_guest(obj / "synth")
     lib.append((synth, obj / "synth" / "synth_guest.o", [*f.gen, *f.inc]))
-    return lib, none
+    maps = path_maps(b)
+    return [(src, o, [*flags, *maps]) for src, o, flags in lib], none
 
 
 def build_kit(args, b: Builder, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit.Kit, dict[str, Path]]:

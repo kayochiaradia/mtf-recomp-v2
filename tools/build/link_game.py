@@ -56,16 +56,24 @@ def nro_hashes(gen: Path) -> dict[str, str]:
     return out
 
 
+def match_step_sites(gen: Path, lifted: list[str]) -> int:
+    """How many places of the generated code tell the runtime of a step of the match (recomp/versions.py
+    MATCH_STEP_SITES; 0 for a game version without them): whether the hits' vibration can work, known before a match."""
+    marks = [json.loads((gen / n / "manifest.json").read_text(encoding="utf-8")) for n in lifted]
+    return sum(int(m.get("stats", {}).get("match_step_sites", 0)) for m in marks)
+
+
 def write_glue_header(gen: Path, out: Path, nro: bool = True) -> None:
     """game_lifted.h: the modules with a function table, and for a lifted NRO the SHA-256 of the file it was lifted
-    from, which ldr:ro compares with the NRO the game hands it (runtime/core/boot/game_glue.c). Written only when it
-    changed, so the glue is not compiled again for nothing."""
+    from, which ldr:ro compares with the NRO the game hands it (runtime/core/boot/game_glue.c); and the number of the
+    match's step sites. Written only when it changed, so the glue is not compiled again for nothing."""
     lifted = lifted_modules(gen, nro)
     nros = " ".join(f'X({n}, {n.upper()}, "{h}")' for n, h in sorted(nro_hashes(gen).items()) if n in lifted)
     text = ("// Written by tools/build/link_game.py from layout.json: the modules with a lifted function table,\n"
             "// and the SHA-256 of each lifted NRO.\n#pragma once\n"
             f"#define MOD_LIFTED(X) {' '.join(f'X({n}, {n.upper()})' for n in lifted)}\n"
-            f"#define NRO_LIFTED(X) {nros}\n")
+            f"#define NRO_LIFTED(X) {nros}\n"
+            f"#define GAME_MATCH_STEP_SITES {match_step_sites(gen, lifted)}\n")
     out.mkdir(parents=True, exist_ok=True)
     p = out / GLUE_HEADER
     if not p.is_file() or p.read_text(encoding="utf-8") != text:

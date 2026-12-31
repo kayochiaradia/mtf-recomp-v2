@@ -1,10 +1,11 @@
 """Assembles the release package: the folder (and zip) a player extracts, opens MTF-Setup.exe from and needs nothing
-else for: the programs, the runtime kit, the steps with their own Python, compiler and shader tools, fonts, brand.
+else for: the programs, the runtime kit, the steps with their own Python, compiler and shader tools, fonts, brand, and
+the licence texts of all of it (tools/release/licences.py).
 
 Why: the steps ran only from a checkout with uv, the project's clang and the Vulkan SDK installed. The package carries
 those tools in the places tools/setup/toolbox.py and launcher/setup/src/package.rs look, trimmed to what the steps
 start. Nothing of the game can enter: the sources are files git lists (tracked, or new and not ignored; build/ is
-ignored) and the build outputs named below one by one.
+ignored) and the build outputs named below one by one. Nor can a path of the PC that built it: private_paths.
 doc: docs/dev/reference/release-package.md
 
 Usage: uv run python tools/release/make_release.py [--out FOLDER] [--zip] [--clang PATH]
@@ -13,7 +14,7 @@ Usage: uv run python tools/release/make_release.py [--out FOLDER] [--zip] [--cla
   --clang  llvm-mingw's clang (default: the one tools/build/build.py uses)
 Before it: uv run python tools/build/build.py (the kit, the DLLs, the launcher and the setup program).
 Exit 0 when done, 1 when a tool of the finished package does not run, 2 when something it needs is missing (every
-missing item is named). Windows only for now.
+missing item is named) or a file holds a path of this PC. Windows only for now.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[0] = str(ROOT)
 
 from sm86.spirv import sdk  # noqa: E402
+from tools.release import licences  # noqa: E402
 from tools.setup.dev_install import sources  # noqa: E402
 
 # The code of the steps: folders git lists, without what only a developer runs.
@@ -48,7 +50,7 @@ DOCUMENTS = ("LICENSE", "THIRD_PARTY_NOTICES.md", "recomplauncher.json")
 # CPython: the standard library without what no step imports.
 PYTHON_SKIP = {"test", "idlelib", "tkinter", "turtledemo", "ensurepip", "site-packages", "__pycache__", "venv",
                "lib2to3", "pydoc_data"}  # fmt: skip
-PYTHON_DLL_SKIP = ("_test", "_tkinter", "tcl", "tk8", "tk9", "_ctypes_test")
+PYTHON_DLL_SKIP = ("_test", "_tkinter", "tcl", "tk8", "tk9", "libtommath", "_ctypes_test")   # Tk and its libraries
 NUMPY_SKIP = {"tests", "__pycache__", "f2py", "_pyinstaller"}
 # llvm-mingw: what `clang` needs to compile C for x86-64 Windows and link it with lld.
 # The .cfg files tell clang to use compiler-rt and lld: without them the link asks for libgcc.
@@ -110,12 +112,18 @@ def python_items() -> Items:
     return out
 
 
-def clang_items(clang: str | None) -> Items:
+def llvm_root(clang: str | None) -> Path:
+    """llvm-mingw's folder: of the clang given, else of the one tools/build/build.py uses."""
     if not clang:
         from tools.build import build
 
         clang = build.find_clang()
-    root = Path(clang).resolve().parents[1]
+        if not clang:
+            raise Missing([build.NO_CLANG])
+    return Path(clang).resolve().parents[1]
+
+
+def clang_items(root: Path) -> Items:
     bins = [root / "bin" / n for n in LLVM_BIN] + [p for g in LLVM_BIN_GLOBS for p in (root / "bin").glob(g)]
     if gone := [f"{p} (llvm-mingw's bin folder)" for p in bins if not p.is_file()]:
         raise Missing(gone)
@@ -138,10 +146,18 @@ def shader_items() -> Items:
     return [*out, (licence, "tools/vulkan/LICENSE.txt")] if licence.is_file() else out
 
 
+def licence_items(root: Path) -> Items:
+    items, missing = licences.collect(root, ROOT / "build" / "licences")
+    if missing:
+        raise Missing(missing)
+    return items
+
+
 def package(clang: str | None) -> Items:
     """Everything the package holds; `Missing` names all that is absent, not the first."""
     items, missing = [], []
-    for part in (code_items, program_items, python_items, lambda: clang_items(clang), shader_items):
+    for part in (code_items, program_items, python_items, lambda: clang_items(llvm_root(clang)), shader_items,
+                 lambda: licence_items(llvm_root(clang))):  # fmt: skip
         try:
             items += part()
         except Missing as e:
@@ -149,7 +165,7 @@ def package(clang: str | None) -> Items:
         except sdk.SdkMissing as e:
             missing.append(str(e))
     if missing:
-        raise Missing(missing)
+        raise Missing(list(dict.fromkeys(missing)))
     return items
 
 
@@ -157,6 +173,26 @@ def refuse_game_files(items: Items) -> None:
     bad = [name for _, name in items if Path(name).suffix.lower() in FORBIDDEN or name.startswith(("game/", "build/"))]
     if bad:
         raise SystemExit(f"make_release: refused, these look like the game's own: {bad[:5]}")
+
+
+# A COFF object's .file record holds 18 characters of its source's path: nasm writes that much and drops the rest.
+COFF_NAME = 18
+
+
+# doc: docs/dev/reference/build.md#no-paths-of-the-builder
+def private_paths(items: Items, home: Path | None = None) -> list[str]:
+    """The files of the package that hold the path of this PC's user folder, which names the person who built it: a
+    library or a program built before the build mapped its paths, or with flags of its own. The path cut to a COFF name
+    counts too; it is the start of the whole one, so it alone is searched."""
+    folder = str(home or Path.home()).lower()[:COFF_NAME]
+    forms = {folder, folder.replace("\\", "/"), folder.replace("\\", "\\\\")}
+    marks = [f.encode(code) for f in forms for code in ("utf-8", "utf-16-le")]
+    bad = []
+    for src, name in items:
+        data = src.read_bytes().lower()
+        if any(m in data for m in marks):
+            bad.append(name)
+    return bad
 
 
 def write(items: Items, dest: Path) -> int:
@@ -215,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
         print("make_release: missing:\n  " + "\n  ".join(e.args[0]), file=sys.stderr)
         return 2
     refuse_game_files(items)
+    if private := private_paths(items):
+        print(f"make_release: these hold the path of your user folder: {', '.join(private[:10])}. Build again with "
+              "tools/build/build.py, without RUSTFLAGS of your own (docs/dev/reference/build.md)", file=sys.stderr)
+        return 2
     size = write(items, dest)
     print(json.dumps({"folder": str(dest), "files": len(items), "MiB": round(size / 2**20)}))
     if wrong := try_tools(dest):

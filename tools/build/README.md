@@ -15,3 +15,4 @@
 | `nro_setup.py` | (phase 4) The NRO's part of a game build: find the captured NRO, capture it with one boot of the NRO-less build when it is missing, lift it into its slot (`nro-module.md#setup-order`). |
 | `synth_guest.py` | The self-tests' synthetic guest program: a few AArch64 functions assembled here and lifted by `recomp/gen.py`'s emitter (SVCs, a thread, an event, TLS, direct and indirect calls), so `runtime/tests/test_guest.c` checks lifted code against the kernel without the game. |
 | `renhdrum-bt-pulse.patch` | Preserve sub-packet DualSense impacts in the Windows Bluetooth sender. |
+| `renhdrum-speaker-pad.patch` | Adds `rh_game_audio_push_for` to RenHDrum's bridge: a sound for one controller's speaker instead of every DualSense's. [input.md](../../docs/dev/reference/input.md#hits-on-the-controllers-speaker) |

@@ -102,14 +102,14 @@ LIBUSB_SRC = Pin('libusb-src', '1.0.29',
                  'LGPL-2.1-or-later')
 # RenHDrum (phase 9, HD rumble): the release's source (its recomp C bridge, compiled into the Windows executables,
 # and its header) and its Windows library, opened at run time by the bridge from beside the executable. The tag
-# archive's hash was measured at its first download (tag v0.8.0 = commit 493dfddc); the library's is the release
+# archive's hash was measured at its first download (tag v0.9.1 = commit 6a80e889); the library's is the release
 # page's.
-RENHDRUM_SRC = Pin('RenHDrum', '0.8.0', 'https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.8.0.tar.gz',
-                   '302c6e2b72c7ff6b07fced53e29b3ae0045a07b8eb117a4910eb9f84d6b4e138', 'RenHDrum-0.8.0',
+RENHDRUM_SRC = Pin('RenHDrum', '0.9.1', 'https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.9.1.tar.gz',
+                   '9945eef80a6de4dfda27a780dd64c6a4ec93ad18e1f67cb0a047d3070896b93f', 'RenHDrum-0.9.1',
                    'MIT OR Apache-2.0')
-RENHDRUM_DLL = Pin('renhdrum.dll', '0.8.0',
-                   'https://github.com/trzz1214/RenHDrum/releases/download/v0.8.0/renhdrum.dll',
-                   'cbacf4eae2527bda6835b155c5d03da519723dfef4aa0b61d61ac796645c7338', '', 'MIT OR Apache-2.0')
+RENHDRUM_DLL = Pin('renhdrum.dll', '0.9.1',
+                   'https://github.com/trzz1214/RenHDrum/releases/download/v0.9.1/renhdrum.dll',
+                   '4961f1d3d03e64c74fbb0905c4b96c677b0744475defee9678a7007993885bfc', '', 'MIT OR Apache-2.0')
 # stb_truetype (the settings menu's text, runtime/ui/ui_font.c): one header at a fixed commit of nothings/stb, its
 # implementation compiled once (runtime/ui/ui_stb.c). Single file (folder ''); the hash measured at the first download.
 STB_TRUETYPE = Pin('stb_truetype.h', '1.26', 'https://raw.githubusercontent.com/nothings/stb/'
@@ -125,6 +125,9 @@ STB_IMAGE = Pin('stb_image.h', '2.30', 'https://raw.githubusercontent.com/nothin
 # Single files (folder ''); hashes measured at the first download.
 _NOTO = 'https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/'
 _CJK = 'https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/'
+_ATKINSON = ('https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/'
+             '7925f50f649b3813257faf2f4c0b381011f434f1/')
+_ENCODE = ('https://raw.githubusercontent.com/google/fonts/3908f69bac3b1e31786bf9c9af2f7935ca48cd74/ofl/encodesans/')
 FONT_PINS = (
     Pin('NotoSans-Regular.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Regular.ttf',
         'f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8', '', 'OFL-1.1'),
@@ -149,6 +152,17 @@ FONT_PINS = (
         'cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a', '', 'OFL-1.1'),
     Pin('Noto Sans CJK LICENSE', 'f8d15753', _CJK + 'LICENSE',
         '6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2', '', 'OFL-1.1'),
+    # the settings menu's own faces (docs/dev/reference/fonts.md#the-menus-faces)
+    Pin('AtkinsonHyperlegibleNext-Regular.ttf', '2.001', _ATKINSON + 'fonts/ttf/AtkinsonHyperlegibleNext-Regular.ttf',
+        '88ed5c31a71584c7772963b02d04bef1eb7e3d2e9c8b9cb204339b1f82cf432c', '', 'OFL-1.1'),
+    Pin('AtkinsonHyperlegibleNext-Bold.ttf', '2.001', _ATKINSON + 'fonts/ttf/AtkinsonHyperlegibleNext-Bold.ttf',
+        '994414047df66bb4998d01c1cb1eeb4a2ddc4622d1aa56bbb8adbeca7645b041', '', 'OFL-1.1'),
+    Pin('Atkinson Hyperlegible Next OFL.txt', '7925f50f', _ATKINSON + 'OFL.txt',
+        'aca6a428580965d2297d1b718042dd427c2a9443ece3b0d02d758e161e0c4030', '', 'OFL-1.1'),
+    Pin('EncodeSans-variable.ttf', '3908f69b', _ENCODE + 'EncodeSans%5Bwdth,wght%5D.ttf',
+        '7735320abb63a1022d086c938872dae32754db733ecd4dcd402f2a445cbeb43f', '', 'OFL-1.1'),
+    Pin('Encode Sans OFL.txt', '3908f69b', _ENCODE + 'OFL.txt',
+        'b47f4d635e8c592a37e98f751627cad0a81694c56aecc603b33819a908ea9625', '', 'OFL-1.1'),
 )
 
 # The decoder only: VP9 decoding, 8-bit (every movie is profile 0), threads, the CPU's SIMD found at run time; no
@@ -187,6 +201,8 @@ def download(pin: Pin) -> Path:
     dl = DEPS / 'dl' / pin.url.rsplit('/', 1)[-1]
     if '/archive/refs/tags/' in pin.url:   # GitHub tag archives are named after the tag alone
         dl = DEPS / 'dl' / f'{pin.name}-{pin.version}.tar.gz'
+    elif dl.name in ('OFL.txt', 'LICENSE'):   # several projects' licences have these names: each its own file
+        dl = DEPS / 'dl' / pin.name
     if not dl.is_file() or _sha256(dl) != pin.sha256:
         dl.parent.mkdir(parents=True, exist_ok=True)
         print(f'deps: fetching {pin.name} {pin.version} from {pin.url}', flush=True)
@@ -464,7 +480,9 @@ def build_libvpx(target: str, clang: str, jobs: int, force: bool = False) -> Pat
         o = work / 'obj' / (f.replace('/', '_') + '.o')
         objs.append(o)
         if f.endswith('.asm'):
-            cmd = [nasm, *asflags, f'-I{_posix(work)}/', f'-I{_posix(src)}/', '-o', str(o), str(path)]
+            # relative to `work`: nasm writes the start of the path it is given into the object
+            cmd = [nasm, *asflags, f'-I{_posix(work)}/', f'-I{_posix(src)}/', '-o', str(o),
+                   _posix(Path(os.path.relpath(path, work)))]
         else:
             extra = next((fl for suf, fl in SIMD_FLAGS if f.endswith(suf)), [])
             if target == 'linux':
@@ -478,7 +496,7 @@ def build_libvpx(target: str, clang: str, jobs: int, force: bool = False) -> Pat
     errors: list[str] = []
 
     def one(cmd: list[str]) -> None:
-        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        r = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
         if r.returncode:
             errors.append(f'{cmd[-3] if cmd[0] == clang else cmd[-1]}:\n{r.stderr[-2000:]}')
 
@@ -546,11 +564,6 @@ def patched_sdl3(work: Path) -> Path:
     for name in ('0001-hdrumble.patch', '0002-hdrumble-idle-write.patch', '0003-switch2-raw-hd-rumble.patch'):
         data = (patches / name).read_bytes()
         if name.startswith('0002'):
-            # SDL 3.4.22 removed dev_lock. These two unchanged context lines belonged to 3.4.20.
-            data = data.replace(b'             SDL_LockMutex(request->device->dev_lock);\n', b'')
-            data = data.replace(b'     SDL_Mutex *dev_lock;\n', b'')
-            data = data.replace(b'@@ -77,6 +86,9 @@', b'@@ -77,5 +86,8 @@')
-            data = data.replace(b'@@ -102,6 +102,15 @@', b'@@ -102,5 +102,14 @@')
             # The bridge resolves these extra functions by name from SDL3.dll.
             data = data.replace(b'+int SDLCALL SDL_HDRumbleSet', b'+__declspec(dllexport) int SDLCALL SDL_HDRumbleSet')
         patch = work / name
@@ -653,16 +666,18 @@ def renhdrum_bridge(target: str) -> tuple[Path, list[Path]] | None:
         return None
     src = fetch(RENHDRUM_SRC, DEPS / 'src')
     bridge = src / 'integrations' / 'recomp-c' / 'bridge'
-    patch = Path(__file__).with_name('renhdrum-bt-pulse.patch')
-    dest = DEPS / 'build' / f'renhdrum-{RENHDRUM_SRC.version}-{_sha256(patch)[:16]}'
+    patches = [Path(__file__).with_name(f'renhdrum-{name}.patch') for name in ('bt-pulse', 'speaker-pad')]
+    stamp = hashlib.sha256(b''.join(p.read_bytes() for p in patches)).hexdigest()[:16]
+    dest = DEPS / 'build' / f'renhdrum-{RENHDRUM_SRC.version}-{stamp}'
     dest.mkdir(parents=True, exist_ok=True)
     source = dest / 'renhdrum_recomp_bridge.c'
     if not source.is_file():
         with tempfile.TemporaryDirectory(dir=dest) as temp:
             work = Path(temp)
             shutil.copyfile(bridge / source.name, work / source.name)
-            _run(['git', 'apply', '--whitespace=nowarn', '--directory=' + work.relative_to(ROOT).as_posix(),
-                  str(patch)], ROOT)
+            for patch in patches:
+                _run(['git', 'apply', '--whitespace=nowarn', '--directory=' + work.relative_to(ROOT).as_posix(),
+                      str(patch)], ROOT)
             (work / source.name).replace(source)
     return source, [dest, bridge, src / 'include']
 

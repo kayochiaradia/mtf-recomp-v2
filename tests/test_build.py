@@ -124,6 +124,15 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(any(s.startswith("platform/win32/") for s in lin))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows paths")
+    def test_the_runtimes_objects_carry_no_path_of_this_pc(self):
+        clang = Path.home() / "tools" / "llvm" / "bin" / "clang.exe"
+        maps = build.path_maps(build.Builder(str(clang), "windows", Path("obj"), 1))
+        # the last match wins: the folders inside the user's come after it
+        self.assertEqual([m.rsplit("=", 1)[1] for m in maps], ["~", "llvm-mingw", "."])
+        self.assertIn(str(build.ROOT), maps[-1])
+        self.assertIn(str(Path.home() / "tools" / "llvm"), maps[1])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows paths")
     def test_wsl_paths(self):
         self.assertEqual(build.win_to_wsl("C:\\Users\\x\\a.c"), "/mnt/c/Users/x/a.c")
 
@@ -289,6 +298,7 @@ class LinkOnlyTests(unittest.TestCase):
         h = (out / link.GLUE_HEADER).read_text(encoding="utf-8")
         self.assertIn("#define MOD_LIFTED(X) X(main, MAIN) X(nro0, NRO0)\n", h)   # sdk has no generated C here
         self.assertIn(f'#define NRO_LIFTED(X) X(nro0, NRO0, "{"ab" * 32}")\n', h)
+        self.assertIn("#define GAME_MATCH_STEP_SITES 0\n", h)    # manifests without the count: no hook
         before = (out / link.GLUE_HEADER).stat().st_mtime_ns
         link.write_glue_header(self.gen, out)                    # unchanged: not written again
         self.assertEqual((out / link.GLUE_HEADER).stat().st_mtime_ns, before)

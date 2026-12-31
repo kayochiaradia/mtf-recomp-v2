@@ -1,0 +1,27 @@
+--- a/renhdrum_recomp_bridge.c
++++ b/renhdrum_recomp_bridge.c
+@@ -7367,6 +7367,24 @@ int rh_game_audio_push(uint32_t voice_id, int cls, const float *pcm, size_t fram
+     return pushed;
+ }
+ 
++/* The same for one controller, as rh_vibration_for picks its slot. */
++int rh_game_audio_push_for(void *pad, uint32_t voice_id, int cls, const float *pcm, size_t frames, int channels,
++                           int rate) {
++    if (!rh.game_audio_push || !pad || !pcm || frames == 0) return 0;
++    if (InterlockedCompareExchange(&rh_enabled, 1, 1) == 0) return 0;
++    int pushed = 0;
++    for (int i = 0; i < RH_MAX_PADS; i++) {
++        RhDsSlot *slot = &rh_ds_slots[i];
++        AcquireSRWLockShared(&slot->dsp_lock);
++        if (slot->dsp && slot->pad == pad) {
++            pushed += rh.game_audio_push(slot->dsp, voice_id, (int32_t)cls, pcm, frames, (int32_t)channels,
++                                         (int32_t)rate) == RENHDRUM_OK;
++        }
++        ReleaseSRWLockShared(&slot->dsp_lock);
++    }
++    return pushed;
++}
++
+ void rh_game_audio_headphones(int plugged) {
+     if (!rh.game_audio_headphones) return;
+     int32_t p = plugged ? 1 : 0;

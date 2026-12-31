@@ -86,20 +86,32 @@ def find_cargo(env: dict[str, str] | None = None, workspace: Path = WORKSPACE) -
     return p if p.is_file() else None
 
 
+# doc: docs/dev/reference/build.md#no-paths-of-the-builder
+def remap_flags(env: dict[str, str]) -> list[str]:
+    """rustc's flags that keep this PC's folders (the user's name in them) out of the programs: panics carry the source
+    path of each crate, under cargo's home. The last prefix that matches wins."""
+    crates = Path(env.get("CARGO_HOME") or Path.home() / ".cargo")
+    return [f"--remap-path-prefix={place}={name}" for place, name in ((Path.home(), "~"), (crates, "cargo"),
+                                                                      (ROOT, "."))]
+
+
 def cargo_env(cargo: Path, extra: dict[str, str] | None = None, clang: str | None = None) -> dict[str, str]:
     """The environment of a cargo call: the toolchain's bin folder first on PATH (its rustc, rustfmt, clippy and, on
-    windows-gnu, its own linker), plus extra."""
+    windows-gnu, its own linker), plus extra and rustc's flags. Flags already in the environment replace ours whole (as
+    cargo's own rule has it); the release packager then refuses a program with this PC's paths in it."""
     env = {**os.environ, **(extra or {})}
     env["PATH"] = str(cargo.parent) + os.pathsep + env.get("PATH", "")
+    if any(k in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS") or k.startswith("CARGO_TARGET_") and k.endswith("_RUSTFLAGS")
+           for k in env):  # fmt: skip
+        return env
+    flags = remap_flags(env)
     # windows-link uses raw DLL imports. Rust's GNU host needs the import tool's absolute path
     # even with the LLVM bin directory on PATH. Encoded flags preserve spaces in that path.
     if os.name == "nt" and clang:
         dlltool = Path(clang).with_name("llvm-dlltool.exe")
-        if dlltool.is_file() and not any(k in env for k in (
-            "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS",
-        )):
-            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(("-Clinker=rust-lld", "-Clinker-flavor=ld.lld",
-                                                        f"-Cdlltool={dlltool}"))
+        if dlltool.is_file():
+            flags += ["-Clinker=rust-lld", "-Clinker-flavor=ld.lld", f"-Cdlltool={dlltool}"]
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     return env
 
 

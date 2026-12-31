@@ -525,6 +525,21 @@ class SetTests(unittest.TestCase):
                 glyph.draw(pen)
                 self.assertEqual(pen.bounds, (0, 0, 700, 100))
 
+    def test_the_menus_faces_are_the_runtimes_and_named_for_the_licence(self):
+        src = (ROOT / "runtime" / "ui" / "ui_font.c").read_text(encoding="utf-8")
+        for name in [*build_fonts.MENU_FACES.values(), build_fonts.MENU_DISPLAY]:
+            self.assertIn(f'"{name}"', src)
+            self.assertIn(name, build_fonts.files())
+        built = ROOT / "build" / "fonts" / build_fonts.MENU_DISPLAY
+        if not built.is_file():
+            self.skipTest("no font set built")
+        with TTFont(built) as font:   # the licence reserves "Encode Sans": the cut's own names do not use it
+            for nid in (1, 3, 4, 6):
+                self.assertNotIn("Encode", font["name"].getDebugName(nid))
+            self.assertIn("Encode", font["name"].getDebugName(0))   # the copyright notice stays
+            self.assertNotIn("fvar", font)
+            self.assertLessEqual({ord(c) for c in "MTF Recomp"}, set(font.getBestCmap()))
+
     def test_the_shared_memory_is_laid_out_as_the_runtime_does(self):
         # each font behind its 8-byte header, 4-byte aligned, a page at the end (runtime/sdk/services/pl_fonts.c)
         self.assertEqual(build_fonts.shared_memory_bytes([100, 104, 108, 112, 116, 256]), 0x1000)

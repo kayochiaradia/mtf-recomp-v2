@@ -75,7 +75,7 @@ wheels = [
 
 [[package]]
 name = "mtf-recomp-v2"
-version = "0.0.0"
+version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fonttools" },

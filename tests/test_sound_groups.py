@@ -43,6 +43,14 @@ class SoundGroupsTests(unittest.TestCase):
             with self.assertRaises(sound_groups.SarError):
                 sound_groups.sounds(bad)
 
+    def test_the_fever_rackets_player(self):
+        rows = [('WSD_RACKET_X_SHOT', 9), ('WSD_RACKET_Y_SHOT2', 9), ('WSD_B', 6)]
+        self.assertEqual(sound_groups.fever_player(rows), 9)
+        for bad in ([('WSD_B', 6)], [*rows, ('WSD_RACKET_Z_SHOT', 4)]):
+            with self.assertRaises(sound_groups.SarError):
+                sound_groups.fever_player(bad)
+        self.assertIn('#define PLAYER_FEVER 9\n', sound_groups.header(['BALL'], 9))
+
     def test_groups(self):
         for name, player, want in (
                 ('STRM_X', 0, 'MUSIC'), ('WSD_A_VOICE_B', 0, 'VOICES'), ('STRM_SONG_MOVIE1', 0, 'EFFECTS'),
@@ -54,7 +62,7 @@ class SoundGroupsTests(unittest.TestCase):
 
     def test_table(self):
         self.assertEqual(sound_groups.runs(['BALL', 'BALL', 'MUSIC', 'BALL']), [(0, 'BALL'), (2, 'MUSIC'), (3, 'BALL')])
-        text = sound_groups.header(['BALL', 'MUSIC'])
+        text = sound_groups.header(['BALL', 'MUSIC'], 9)
         self.assertIn('#define SOUND_COUNT 2', text)
         self.assertIn('{0, SOUND_BALL}, {1, SOUND_MUSIC},', text)
 
